@@ -12,7 +12,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 // ---------- 設定の保存 ----------
 const PREF_KEY = 'fieldstriker11.prefs';
-const prefs = Object.assign({ my: 'chk', cpu: 'wan', form: null, diff: 'normal', len: 5, cam: 1, sound: true, quality: 'high' },
+const prefs = Object.assign({ my: 'chk', cpu: 'wan', form: null, diff: 'normal', len: 5, cam: 1, sound: true, quality: 'high', speed: 0.8 },
   (() => { try { return JSON.parse(localStorage.getItem(PREF_KEY)) || {}; } catch { return {}; } })());
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { /* 保存できない環境 */ } };
 
@@ -80,8 +80,21 @@ function newMatch(opts) {
   // ホームの選手の枠をフォーメーションに合わせる
   if (opts.form && opts.form !== home.formation) match.setFormation(match.teams[0], opts.form);
   buildMeshes(match);
+  applySpeed();
   replay = null; acc = 0;
   cam.x = 0; cam.z = 0;
+}
+
+// ---------- 試合のスピード ----------
+// ゆっくりにしても、試合時間（3分・5分など）の実際の長さは変わらない
+const SPEEDS = [[1, 'ふつう'], [0.8, 'ゆっくり'], [0.65, 'とてもゆっくり']];
+const speedName = () => (SPEEDS.find(s => s[0] === prefs.speed) || SPEEDS[1])[1];
+function gameSpeed() { return mode === 'match' ? prefs.speed : 1; }
+function applySpeed() {
+  if (!match) return;
+  const sp = gameSpeed();
+  match.timeScale = 5400 / (match.minutes * 60 * sp);
+  match.fatigue = 5 / match.minutes / sp;
 }
 
 // ---------- イベント ----------
@@ -108,18 +121,22 @@ function showLabel(text) {
 function onEvent(type, d) {
   const demo = mode !== 'match';
   switch (type) {
-    case 'kick': if (!demo || Math.random() < 0.5) sound.kick(d.power); break;
+    case 'kick':
+      if (!demo || Math.random() < 0.5) sound.kick(d.power);
+      if (!demo && (d.type === 'shot' || d.type === 'header')) sound.rise();
+      break;
     case 'whistle': if (!demo) sound.whistle(d.kind); break;
     case 'post': sound.post(); cam.shake = 0.3; break;
     case 'net': sound.net(); break;
     case 'ooh': if (!demo) sound.ooh(); break;
-    case 'save': if (!demo) sound.ooh(); break;
+    case 'save': if (!demo) { sound.ooh(); if (d.p.team.human) sound.applause(2, 0.16); } break;
     case 'comment': if (!demo) showComment(d.text); break;
     case 'fade': if (!demo) $('#fade').classList.toggle('on', d.on); break;
     case 'banner': if (!demo) showBanner(d.text, d.sub, d.small ? 'small' : '', 1500); break;
     case 'label': if (!demo) showLabel(d.text); break;
     case 'offside': if (!demo) showBanner('オフサイド', d.p.name, 'small', 1500); break;
     case 'foul':
+      if (!demo && !d.off.team.human) sound.boo();
       if (!demo && !d.card) showBanner(d.type === 'penalty' ? 'PK！' : 'ファウル', d.off.name, d.type === 'penalty' ? '' : 'small', 1500);
       break;
     case 'card':
@@ -351,7 +368,7 @@ function frame(now) {
   if (!replay) {
     if (!paused && mode !== 'menu') {
       input.poll(dt);
-      acc += dt;
+      acc += dt * gameSpeed();
       let n = 0;
       while (acc >= STEP && n < 5) {
         match.update(STEP, mode === 'match' ? input : null);
@@ -387,7 +404,9 @@ function frame(now) {
       $('#power').classList.toggle('hidden', !ch);
       if (ch) $('#power i').style.width = (clamp(input.btn.b2.held / 0.85, 0.15, 1) * 100) + '%';
       const gx = Math.abs(match.ball.x);
-      sound.setExcitement(clamp((gx - 25) / 27, 0, 1), match.state === 'play' || match.state === 'set');
+      const live = match.state === 'play' || match.state === 'set';
+      sound.setExcitement(clamp((gx - 25) / 27, 0, 1), live);
+      sound.update(dt, live && !paused);
     }
     updateTag();
   } else { ring.visible = recvRing.visible = aimArrow.visible = false; }
@@ -430,12 +449,14 @@ function renderSetup() {
   $('#formSeg').innerHTML = Object.keys(FORMATIONS).map(f => `<button data-f="${f}" class="${f === form ? 'sel' : ''}">${f}</button>`).join('');
   $('#diffSeg').innerHTML = Object.entries(DIFFICULTY).map(([k, v]) => `<button data-d="${k}" class="${k === prefs.diff ? 'sel' : ''}">${v.label}</button>`).join('');
   $('#lenSeg').innerHTML = [3, 5, 10].map(n => `<button data-l="${n}" class="${n === prefs.len ? 'sel' : ''}">${n}分</button>`).join('');
+  $('#speedSeg').innerHTML = SPEEDS.map(([v, n]) => `<button data-s="${v}" class="${v === prefs.speed ? 'sel' : ''}">${n}</button>`).join('');
 }
 $('#myTeams').addEventListener('click', e => { const b = e.target.closest('.team'); if (!b) return; prefs.my = b.dataset.id; prefs.form = null; if (prefs.cpu === prefs.my) prefs.cpu = TEAMS.find(t => t.id !== prefs.my).id; sound.click(); renderSetup(); });
 $('#cpuTeams').addEventListener('click', e => { const b = e.target.closest('.team'); if (!b) return; if (b.dataset.id === prefs.my) return; prefs.cpu = b.dataset.id; sound.click(); renderSetup(); });
 $('#formSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.form = b.dataset.f; sound.click(); renderSetup(); });
 $('#diffSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.diff = b.dataset.d; sound.click(); renderSetup(); });
 $('#lenSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.len = +b.dataset.l; sound.click(); renderSetup(); });
+$('#speedSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.speed = +b.dataset.s; sound.click(); renderSetup(); });
 
 $('#toSetup').addEventListener('click', () => { sound.init(); sound.setEnabled(prefs.sound); sound.click(); renderSetup(); show('#setup'); });
 $('#setupBack').addEventListener('click', () => show('#title'));
@@ -449,7 +470,7 @@ $('#kickoff').addEventListener('click', () => {
   savePrefs();
   if (prefs.cpu === prefs.my) return;
   newMatch({ my: prefs.my, cpu: prefs.cpu, form: prefs.form, diff: prefs.diff, len: prefs.len });
-  mode = 'match'; paused = false;
+  mode = 'match'; paused = false; applySpeed();
   show(null);
   $('#hud').classList.remove('hidden'); $('#controls').classList.remove('hidden'); $('#mini').classList.remove('hidden');
   input.reset(); lastLabels = ''; lastClockText = '';
@@ -465,6 +486,7 @@ function pause() {
   $('#camBtn').textContent = `カメラ：${CAMS[prefs.cam].name}`;
   $('#sndBtn').textContent = `サウンド：${prefs.sound ? 'オン' : 'オフ'}`;
   $('#qualBtn').textContent = `画質：${prefs.quality === 'high' ? '高' : '軽量'}`;
+  $('#speedBtn').textContent = `スピード：${speedName()}`;
   $('#controls').classList.add('hidden');
   sound.setExcitement(0, false);
   show('#pause');
@@ -478,6 +500,11 @@ $('#pauseBtn').addEventListener('pointerdown', e => { e.stopPropagation(); pause
 $('#resume').addEventListener('click', resume);
 $('#camBtn').addEventListener('click', () => { prefs.cam = (prefs.cam + 1) % 3; savePrefs(); $('#camBtn').textContent = `カメラ：${CAMS[prefs.cam].name}`; });
 $('#sndBtn').addEventListener('click', () => { prefs.sound = !prefs.sound; sound.setEnabled(prefs.sound); savePrefs(); $('#sndBtn').textContent = `サウンド：${prefs.sound ? 'オン' : 'オフ'}`; });
+$('#speedBtn').addEventListener('click', () => {
+  const i = SPEEDS.findIndex(s => s[0] === prefs.speed);
+  prefs.speed = SPEEDS[(i + 1) % SPEEDS.length][0];
+  savePrefs(); applySpeed(); $('#speedBtn').textContent = `スピード：${speedName()}`;
+});
 $('#qualBtn').addEventListener('click', () => { prefs.quality = prefs.quality === 'high' ? 'low' : 'high'; savePrefs(); applyQuality(); $('#qualBtn').textContent = `画質：${prefs.quality === 'high' ? '高' : '軽量'}`; });
 $('#quit').addEventListener('click', () => toTitle());
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });

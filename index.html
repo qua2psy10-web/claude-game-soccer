@@ -122,7 +122,7 @@ h1,h2,h3{margin:0;line-height:1.05}
 .seg{display:flex;flex-wrap:wrap;gap:4px}
 .seg button{padding:8px 11px;border-radius:8px;border:1px solid var(--line);font-weight:700;font-size:13px;min-height:38px}
 .seg button.sel{background:var(--ink);color:#0a1326}
-.foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px}
+.foot{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin-top:14px;flex-wrap:wrap}
 .menu{display:flex;flex-direction:column;gap:8px;width:min(92vw,300px)}
 .menu button{padding:12px;border-radius:10px;background:rgba(255,255,255,.08);font-weight:700;min-height:44px}
 .menu button.primary{background:var(--gold);color:#1a1300}
@@ -150,6 +150,7 @@ h1,h2,h3{margin:0;line-height:1.05}
 #rotate .ph{width:46px;height:78px;border:3px solid #fff;border-radius:9px;animation:rot 2s infinite ease-in-out}
 @keyframes rot{0%,20%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
 @media (orientation:portrait) and (max-width:900px){#rotate{display:flex}}
+@media (max-height:520px){.menu{width:min(94vw,520px);display:grid;grid-template-columns:1fr 1fr}.menu h2,.menu .primary{grid-column:1/-1}}
 @media (max-height:420px){.stats{font-size:13px}.stats td{padding:2px 6px}.big{font-size:30px;margin:0 0 2px}.scorers{margin-bottom:4px}.panel{padding:10px 14px}.teams{gap:4px}.team{padding:4px 2px}.team svg{width:24px;height:24px}.opts{margin-top:8px}.foot{margin-top:8px}}
 @media (min-width:1000px){#btns{transform:scale(1.15);transform-origin:right bottom}#joyBase{transform:scale(1.1)}}
 @media (prefers-reduced-motion:reduce){#rotate .ph{animation:none}}
@@ -209,6 +210,7 @@ h1,h2,h3{margin:0;line-height:1.05}
     </div>
     <div class="foot">
       <button class="ghost" id="setupBack">戻る</button>
+      <div style="margin-left:auto"><div class="sec">スピード</div><div class="seg" id="speedSeg"></div></div>
       <button class="cta" id="kickoff">キックオフ</button>
     </div>
   </div>
@@ -245,6 +247,7 @@ h1,h2,h3{margin:0;line-height:1.05}
     <button class="primary" id="resume">試合に戻る</button>
     <button id="openSubs">選手交代・フォーメーション</button>
     <button id="camBtn">カメラ：標準</button>
+    <button id="speedBtn">スピード：ゆっくり</button>
     <button id="qualBtn">画質：高</button>
     <button id="sndBtn">サウンド：オン</button>
     <button id="openHelp2">操作方法</button>
