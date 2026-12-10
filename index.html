@@ -154,6 +154,44 @@ h1,h2,h3{margin:0;line-height:1.05}
 @media (max-height:420px){.stats{font-size:13px}.stats td{padding:2px 6px}.big{font-size:30px;margin:0 0 2px}.scorers{margin-bottom:4px}.panel{padding:10px 14px}.teams{gap:4px}.team{padding:4px 2px}.team svg{width:24px;height:24px}.opts{margin-top:8px}.foot{margin-top:8px}}
 @media (min-width:1000px){#btns{transform:scale(1.15);transform-origin:right bottom}#joyBase{transform:scale(1.1)}}
 @media (prefers-reduced-motion:reduce){#rotate .ph{animation:none}}
+/* ---- 大会モード ---- */
+#pkbar{position:absolute;top:calc(max(8px,env(safe-area-inset-top)) + 34px);left:max(10px,env(safe-area-inset-left));background:rgba(6,12,24,.88);border-radius:6px;
+  padding:4px 8px;font-size:12px;font-weight:800;display:grid;grid-template-columns:auto auto;gap:2px 8px;align-items:center}
+#pkbar .k{display:flex;gap:3px}
+#pkbar .k i{width:11px;height:11px;border-radius:50%;border:1.5px solid rgba(255,255,255,.5)}
+#pkbar .k i.o{background:#4cd964;border-color:#4cd964}
+#pkbar .k i.x{background:#e53935;border-color:#e53935}
+#cup .panel{width:min(100%,940px)}
+.cuphead{display:flex;align-items:baseline;gap:12px;margin-bottom:8px;flex-wrap:wrap}
+.cuphead h2{font-size:22px;color:var(--gold)}
+.cuphead .me{margin-left:auto;font-weight:800;font-size:13px;display:flex;align-items:center;gap:6px}
+.cuphead .me svg{width:22px;height:22px}
+.gtab{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;margin-bottom:8px}
+.gtab caption{text-align:left;font-size:12px;color:var(--dim);font-weight:700;padding-bottom:2px}
+.gtab th{font-size:10px;color:var(--dim);font-weight:700;padding:1px 4px;text-align:center}
+.gtab td{padding:3px 4px;text-align:center;border-top:1px solid var(--line)}
+.gtab td.tn{text-align:left;font-weight:800;white-space:nowrap}
+.gtab td.pt{font-weight:900}
+.gtab tr.q td:first-child{box-shadow:inset 3px 0 0 #4cd964}
+.gtab tr.mine td{background:rgba(255,207,51,.14)}
+.gtab .chip{display:inline-block;width:5px;height:13px;border-radius:2px;vertical-align:-2px;margin-right:5px}
+.card2{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px;background:rgba(255,255,255,.03)}
+.card2 .vs{display:flex;align-items:center;gap:10px;font-weight:900;font-size:16px}
+.card2 .vs span{flex:1;min-width:0}
+.card2 .vs span:last-child{text-align:right}
+.card2 .vs b{color:var(--gold);font-size:13px}
+.card2 small{color:var(--dim);font-weight:600;font-size:12px}
+.res{font-size:13px;font-variant-numeric:tabular-nums;display:grid;grid-template-columns:auto 1fr auto 1fr;gap:2px 8px;align-items:center}
+.res .l{color:var(--dim);font-size:11px;font-weight:700}
+.res .h{text-align:right}
+.res .sc{font-weight:900;text-align:center;white-space:nowrap}
+.res .w{font-weight:900}
+.res .mine{color:var(--gold)}
+.champ{text-align:center;padding:10px 0}
+.champ .t{font-size:clamp(26px,5vw,40px);font-weight:900;font-style:italic;color:var(--gold)}
+.cta.alt{background:transparent;color:var(--gold);border:2px solid var(--gold);box-shadow:none}
+#cupInfo p{margin:0 0 6px;font-size:13px;color:#dfe8f5;line-height:1.6}
+@media (max-height:420px){.gtab{font-size:12px;margin-bottom:4px}.gtab td{padding:2px 4px}.cuphead{margin-bottom:4px}.cuphead h2{font-size:19px}.card2{padding:6px 10px;margin-bottom:6px}}
 #loading{position:fixed;inset:0;display:grid;place-items:center;font-weight:700;color:var(--dim)}
 </style>
 </head>
@@ -163,6 +201,7 @@ h1,h2,h3{margin:0;line-height:1.05}
 
 <div id="hud" class="hidden">
   <div id="sb"></div>
+  <div id="pkbar" class="hidden"></div>
   <div id="comment"></div>
   <div id="tag" class="hidden"><div class="nm"></div><div class="bar"><i></i></div><div class="arrow"></div></div>
   <div id="label"></div>
@@ -193,6 +232,7 @@ h1,h2,h3{margin:0;line-height:1.05}
   <div class="sub">3Dサッカー　11対11　ナイトゲーム</div>
   <div class="row">
     <button class="cta" id="toSetup">試合をはじめる</button>
+    <button class="cta alt" id="toCup">大会モード</button>
     <button class="ghost" id="toHelp">操作方法</button>
   </div>
 </section>
@@ -201,7 +241,11 @@ h1,h2,h3{margin:0;line-height:1.05}
   <div class="panel">
     <div class="grid2">
       <div><div class="sec">あなたのチーム</div><div class="teams" id="myTeams"></div><div class="teamName" id="myName"></div></div>
-      <div><div class="sec">対戦相手（CPU）</div><div class="teams" id="cpuTeams"></div><div class="teamName" id="cpuName"></div></div>
+      <div id="cpuCol"><div class="sec">対戦相手（CPU）</div><div class="teams" id="cpuTeams"></div><div class="teamName" id="cpuName"></div></div>
+      <div id="cupInfo" class="hidden"><div class="sec">大会モード</div>
+        <p>8チームが2つのグループに分かれて総当たりで3試合。各グループの上位2チームが準決勝に進みます。</p>
+        <p>準決勝と決勝は引き分けならPK戦。蹴るときはシュートボタン、相手が蹴るときはスティックの上下でGKが跳ぶ方向を決めます。</p>
+        <p style="color:var(--dim);font-size:12px">途中でやめても、次に開いたとき続きから遊べます。</p></div>
     </div>
     <div class="opts">
       <div><div class="sec">フォーメーション</div><div class="seg" id="formSeg"></div></div>
@@ -212,6 +256,21 @@ h1,h2,h3{margin:0;line-height:1.05}
       <button class="ghost" id="setupBack">戻る</button>
       <div style="margin-left:auto"><div class="sec">スピード</div><div class="seg" id="speedSeg"></div></div>
       <button class="cta" id="kickoff">キックオフ</button>
+    </div>
+  </div>
+</section>
+
+<section id="cup" class="screen hidden">
+  <div class="panel">
+    <div class="cuphead"><h2 id="cupTitle"></h2><span class="sec" style="margin:0">大会モード</span><span class="me" id="cupMe"></span></div>
+    <div class="grid2">
+      <div id="cupGroups"></div>
+      <div id="cupSide"></div>
+    </div>
+    <div class="foot">
+      <button class="ghost" id="cupHome">タイトルへ</button>
+      <button class="ghost" id="cupQuit">大会をやめる</button>
+      <button class="cta" id="cupPlay" style="margin-left:auto">試合開始</button>
     </div>
   </div>
 </section>
