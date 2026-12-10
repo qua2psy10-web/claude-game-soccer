@@ -57,6 +57,11 @@ document.addEventListener('dblclick', e => e.preventDefault());
 // ---------- 状態 ----------
 const input = new Input($('#controls'));
 const sound = new Sound();
+// iPhoneでは別アプリから戻ると音が止まるので、画面に触れるたびに再開を試みる
+const wakeAudio = () => { if (sound.ctx) sound.unlock(); };
+window.addEventListener('pointerdown', wakeAudio, true);
+window.addEventListener('touchend', wakeAudio, true);
+window.addEventListener('keydown', wakeAudio, true);
 sound.enabled = prefs.sound;
 let match = null, meshes = [], mode = 'title', paused = false;
 let replay = null, acc = 0, last = performance.now();
@@ -581,4 +586,4 @@ applyQuality();
 $('#loading').remove();
 toTitle();
 requestAnimationFrame(t => { last = t; frame(t); });
-window.__game = { get match() { return match; }, input, prefs };
+window.__game = { get match() { return match; }, input, prefs, sound };
