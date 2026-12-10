@@ -5,6 +5,7 @@ import { createRenderer, buildStadium, makeBall, makePlayerMesh, animatePlayer }
 import { Match } from './match.js';
 import { Input } from './controls.js';
 import { Sound } from './audio.js';
+import { createCup, loadCup, saveCup, clearCup, nextMatch, recordUser, standings, winner, played, cupLine, GROUPS, STAGE_NAME } from './tournament.js';
 
 const $ = s => document.querySelector(s);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -64,6 +65,7 @@ window.addEventListener('touchend', wakeAudio, true);
 window.addEventListener('keydown', wakeAudio, true);
 sound.enabled = prefs.sound;
 let match = null, meshes = [], mode = 'title', paused = false;
+let setupMode = 'match', cup = loadCup(), cupMatch = false;
 let replay = null, acc = 0, last = performance.now();
 const cam = { x: 0, z: 0, shake: 0 };
 const CAMS = [{ name: '近い', y: 15, z: 29, fov: 34 }, { name: '標準', y: 21, z: 39, fov: 33 }, { name: '遠い', y: 30, z: 53, fov: 32 }];
@@ -81,7 +83,7 @@ function newMatch(opts) {
   const home = TEAMS.find(t => t.id === opts.my), away = TEAMS.find(t => t.id === opts.cpu);
   const kits = pickKits(home, away);
   match = new Match({ home, away, kits, homeForm: opts.form || home.formation, awayForm: away.formation, difficulty: opts.diff,
-    minutes: opts.len, autoplay: !!opts.autoplay, input, onEvent: onEvent });
+    minutes: opts.len, autoplay: !!opts.autoplay, knockout: !!opts.knockout, input, onEvent: onEvent });
   // ホームの選手の枠をフォーメーションに合わせる
   if (opts.form && opts.form !== home.formation) match.setFormation(match.teams[0], opts.form);
   buildMeshes(match);
@@ -159,7 +161,31 @@ function onEvent(type, d) {
       startReplay();
       break;
     case 'half': if (!demo) setTimeout(() => showHalf(false), 1600); break;
-    case 'end': if (!demo) setTimeout(() => showHalf(true), 2000); break;
+    case 'end':
+      if (!demo) {
+        if (cupMatch) {
+          // 大会の結果はすぐに保存する（結果画面で閉じても失われないように）
+          const [a, b] = match.score();
+          recordUser(cup, a, b, match.so ? match.so.score.slice() : null);
+          saveCup(cup);
+        }
+        setTimeout(() => showHalf(true), 2000);
+      }
+      break;
+    case 'shootout':
+      if (!demo) {
+        showBanner('PK戦', `${d.first.data.name}から蹴ります`, '', 2600);
+        updateScore();
+      }
+      break;
+    case 'pk':
+      if (!demo) {
+        if (d.scored) { if (d.team.human) sound.cheer(); else sound.ooh(); }
+        else { sound.ooh(); if (!d.team.human) sound.applause(2, 0.16); }
+        showBanner(d.scored ? '成功' : '失敗', `${d.team.data.short}  ${d.taker.name}`, 'small', 1500);
+        updatePk();
+      }
+      break;
     case 'sub': if (!demo) showLabel(`交代  ${d.out.name} → ${d.in.name}`); break;
   }
 }
@@ -195,10 +221,24 @@ function updateScore() {
     `<div class="sc">${a.stats.goals} - ${b.stats.goals}</div>` +
     `<div class="tm">${esc(b.data.short)}${reds(b)}<span class="chip" style="background:${b.kit.shirt}"></span></div>` +
     `<div class="clk" id="clk"></div>`;
+  updatePk();
+}
+function updatePk() {
+  const so = match && match.so, el = $('#pkbar');
+  el.classList.toggle('hidden', !so);
+  if (!so) return;
+  const row = i => {
+    const k = so.kicks[i], n = Math.max(5, k.length, so.kicks[1 - i].length);
+    let dots = '';
+    for (let j = 0; j < n; j++) dots += `<i class="${j < k.length ? (k[j] ? 'o' : 'x') : ''}"></i>`;
+    return `<span>${esc(match.teams[i].data.short)} ${so.score[i]}</span><span class="k">${dots}</span>`;
+  };
+  el.innerHTML = row(0) + row(1);
 }
 let lastClockText = '';
 function updateClock() {
   const m = match;
+  if (m.so) { if (lastClockText !== 'PK') { lastClockText = 'PK'; const el = $('#clk'); if (el) el.textContent = 'PK戦'; } return; }
   const mins = Math.floor(m.clock / 60), secs = Math.floor(m.clock % 60);
   const base = m.half === 1 ? 45 : 90;
   const txt = mins >= base ? `${base}+${mins - base + 1}'` : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
@@ -228,7 +268,8 @@ function updateButtons() {
       hint = pd.type === 'penalty' ? 'スティックで狙い、シュート長押しで強さ' : 'スティックで向きを決めてボタン';
     } else if (pd.type === 'penalty' && !pd.team.human) { key = 'pkdef'; hint = 'スティックの上下でGKが跳ぶ方向を選ぶ'; }
     else key = 'none';
-  } else if (m.ball.owner === m.active) key = 'attack';
+  } else if (m.so) key = 'none';
+  else if (m.ball.owner === m.active) key = 'attack';
   else if (m.ball.owner && m.ball.owner.team.human) key = 'mate';
   else if (m.pass && m.pass.from.team.human) key = 'mate';
   const sig = key + hint;
@@ -345,10 +386,13 @@ function updateCamera(dt, bx, bz, special) {
     if (Math.abs(camera.fov - 40) > 0.1) { camera.fov = 40; camera.updateProjectionMatrix(); }
     return;
   }
-  const tx = clamp(bx * 0.92, -F.HL + 20, F.HL - 20);
+  // PK戦はペナルティエリアに寄った固定の画角にする
+  const pk = !!(match && match.so);
+  const tx = pk ? F.HL - 10 : clamp(bx * 0.92, -F.HL + 20, F.HL - 20);
   cam.x = lerp(cam.x, tx, Math.min(1, dt * 2.6));
-  cam.z = lerp(cam.z, bz, Math.min(1, dt * 2));
+  cam.z = lerp(cam.z, pk ? 0 : bz, Math.min(1, dt * 2));
   let y = c.y, z = c.z;
+  if (pk) { y *= 0.6; z *= 0.6; }
   if (special === 'goal') { y *= 0.6; z *= 0.6; fov *= 0.9; }
   const sh = cam.shake > 0 ? (Math.random() - 0.5) * cam.shake : 0;
   cam.shake = Math.max(0, cam.shake - dt);
@@ -419,7 +463,7 @@ function frame(now) {
 }
 
 // ---------- 画面遷移 ----------
-const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime'];
+const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime', '#cup'];
 function show(id) { for (const s of screens) $(s).classList.toggle('hidden', s !== id); }
 
 function startDemo() {
@@ -429,10 +473,11 @@ function startDemo() {
   newMatch({ my: a, cpu: b, diff: 'normal', len: 3, autoplay: true });
 }
 
-function toTitle() {
-  mode = 'title'; paused = false;
+function toTitle(screen = '#title') {
+  mode = 'title'; paused = false; cupMatch = false;
   $('#hud').classList.add('hidden'); $('#controls').classList.add('hidden'); $('#fade').classList.remove('on');
-  show('#title');
+  if (screen === '#cup') renderCup();
+  show(screen);
   startDemo();
   sound.setExcitement(0.2, true);
 }
@@ -449,6 +494,9 @@ function renderSetup() {
   };
   mk($('#myTeams'), 'my', $('#myName'));
   mk($('#cpuTeams'), 'cpu', $('#cpuName'));
+  const isCup = setupMode === 'cup';
+  $('#cpuCol').classList.toggle('hidden', isCup); $('#cupInfo').classList.toggle('hidden', !isCup);
+  $('#kickoff').textContent = isCup ? '大会をはじめる' : 'キックオフ';
   const my = TEAMS.find(t => t.id === prefs.my);
   const form = prefs.form || my.formation;
   $('#formSeg').innerHTML = Object.keys(FORMATIONS).map(f => `<button data-f="${f}" class="${f === form ? 'sel' : ''}">${f}</button>`).join('');
@@ -463,7 +511,12 @@ $('#diffSeg').addEventListener('click', e => { const b = e.target.closest('butto
 $('#lenSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.len = +b.dataset.l; sound.click(); renderSetup(); });
 $('#speedSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.speed = +b.dataset.s; sound.click(); renderSetup(); });
 
-$('#toSetup').addEventListener('click', () => { sound.init(); sound.setEnabled(prefs.sound); sound.click(); renderSetup(); show('#setup'); });
+$('#toSetup').addEventListener('click', () => { sound.init(); sound.setEnabled(prefs.sound); sound.click(); setupMode = 'match'; renderSetup(); show('#setup'); });
+$('#toCup').addEventListener('click', () => {
+  sound.init(); sound.setEnabled(prefs.sound); sound.click();
+  if (cup && cup.stage !== 'done') { renderCup(); show('#cup'); }
+  else { setupMode = 'cup'; renderSetup(); show('#setup'); }
+});
 $('#setupBack').addEventListener('click', () => show('#title'));
 let helpReturn = '#title';
 $('#toHelp').addEventListener('click', () => { sound.init(); helpReturn = '#title'; show('#help'); });
@@ -473,17 +526,29 @@ $('#helpBack').addEventListener('click', () => show(helpReturn));
 $('#kickoff').addEventListener('click', () => {
   sound.init(); sound.setEnabled(prefs.sound);
   savePrefs();
+  if (setupMode === 'cup') {
+    cup = createCup({ my: prefs.my, form: prefs.form, diff: prefs.diff, len: prefs.len });
+    saveCup(cup);
+    renderCup(); show('#cup');
+    return;
+  }
   if (prefs.cpu === prefs.my) return;
-  newMatch({ my: prefs.my, cpu: prefs.cpu, form: prefs.form, diff: prefs.diff, len: prefs.len });
+  cupMatch = false;
+  startMatch({ my: prefs.my, cpu: prefs.cpu, form: prefs.form, diff: prefs.diff, len: prefs.len });
+});
+let lastOpts = null;
+function startMatch(opts) {
+  lastOpts = opts;
+  newMatch(opts);
   mode = 'match'; paused = false; applySpeed();
   show(null);
   $('#hud').classList.remove('hidden'); $('#controls').classList.remove('hidden'); $('#mini').classList.remove('hidden');
   input.reset(); lastLabels = ''; lastClockText = '';
   updateScore();
   sound.whistle('long');
-  showComment(`${match.teams[0].data.name} 対 ${match.teams[1].data.name}、まもなくキックオフ`);
+  showComment(cupMatch ? `${cupLine(cup)}　${match.teams[0].data.name} 対 ${match.teams[1].data.name}` : `${match.teams[0].data.name} 対 ${match.teams[1].data.name}、まもなくキックオフ`);
   try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); } catch { /* 全画面不可 */ }
-});
+}
 
 function pause() {
   if (mode !== 'match' || paused) return;
@@ -492,6 +557,8 @@ function pause() {
   $('#sndBtn').textContent = `サウンド：${prefs.sound ? 'オン' : 'オフ'}`;
   $('#qualBtn').textContent = `画質：${prefs.quality === 'high' ? '高' : '軽量'}`;
   $('#speedBtn').textContent = `スピード：${speedName()}`;
+  $('#openSubs').classList.toggle('hidden', !!match.so);
+  $('#quit').textContent = cupMatch ? '試合をやめる（記録しない）' : '試合をやめる';
   $('#controls').classList.add('hidden');
   sound.setExcitement(0, false);
   show('#pause');
@@ -511,7 +578,7 @@ $('#speedBtn').addEventListener('click', () => {
   savePrefs(); applySpeed(); $('#speedBtn').textContent = `スピード：${speedName()}`;
 });
 $('#qualBtn').addEventListener('click', () => { prefs.quality = prefs.quality === 'high' ? 'low' : 'high'; savePrefs(); applyQuality(); $('#qualBtn').textContent = `画質：${prefs.quality === 'high' ? '高' : '軽量'}`; });
-$('#quit').addEventListener('click', () => toTitle());
+$('#quit').addEventListener('click', () => toTitle(cupMatch ? '#cup' : '#title'));
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 window.addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') { if (paused && !$('#pause').classList.contains('hidden')) resume(); else pause(); } });
 
@@ -562,17 +629,22 @@ function showHalf(final) {
   $('#htScorers').innerHTML = `<div>${sc(0)}</div><div>${sc(1)}</div>`;
   $('#htStats').innerHTML = statRows();
   $('#htSubs').textContent = final ? 'タイトルへ' : '選手交代';
-  $('#htGo').textContent = final ? 'もう一度' : '後半開始';
+  $('#htGo').textContent = final ? (cupMatch ? '大会の画面へ' : 'もう一度') : '後半開始';
   $('#halftime').dataset.final = final ? '1' : '';
   if (final) {
-    const r = a.stats.goals > b.stats.goals ? '勝利！' : a.stats.goals < b.stats.goals ? '敗戦' : '引き分け';
-    $('#htTitle').textContent = `試合終了　${r}`;
+    const so = match.so;
+    const diff = a.stats.goals - b.stats.goals || (so ? so.score[0] - so.score[1] : 0);
+    const r = diff > 0 ? '勝利！' : diff < 0 ? '敗戦' : '引き分け';
+    $('#htTitle').textContent = so ? `PK戦 ${so.score[0]}-${so.score[1]}　${r}` : `試合終了　${r}`;
   }
   sound.setExcitement(0, false);
   show('#halftime');
 }
 $('#htGo').addEventListener('click', () => {
-  if ($('#halftime').dataset.final) { $('#kickoff').click(); return; }
+  if ($('#halftime').dataset.final) {
+    if (cupMatch) { toTitle('#cup'); return; }
+    startMatch(lastOpts); return;
+  }
   match.resumeSecondHalf();
   paused = false; show(null); $('#controls').classList.remove('hidden'); input.reset(); last = performance.now();
   sound.whistle('long');
@@ -581,9 +653,67 @@ $('#htSubs').addEventListener('click', () => {
   if ($('#halftime').dataset.final) toTitle(); else openSubs('#halftime');
 });
 
+// ---------- 大会モード ----------
+const teamOf = id => TEAMS.find(t => t.id === id);
+function chipOf(id) { return `<span class="chip" style="background:${teamOf(id).kit.shirt}"></span>`; }
+function resultRow(m, label = '') {
+  const w = winner(m), mine = id => (id === cup.my ? ' mine' : '');
+  const sc = played(m) ? `${m.hs} - ${m.as}${m.pk ? `<br><small>PK ${m.pk[0]}-${m.pk[1]}</small>` : ''}` : 'vs';
+  return `<span class="l">${label}</span><span class="h${w === m.h ? ' w' : ''}${mine(m.h)}">${esc(teamOf(m.h).short)}</span>` +
+    `<span class="sc">${sc}</span><span class="${w === m.a ? 'w' : ''}${mine(m.a)}">${esc(teamOf(m.a).short)}</span>`;
+}
+function renderCup() {
+  const c = cup;
+  $('#cupTitle').textContent = cupLine(c);
+  $('#cupMe').innerHTML = `${teamIcon(teamOf(c.my))}${esc(teamOf(c.my).name)}`;
+  $('#cupGroups').innerHTML = GROUPS.map(g => {
+    const rows = standings(c, g).map((r, i) => `<tr class="${i < 2 ? 'q' : ''}${r.id === c.my ? ' mine' : ''}"><td>${i + 1}</td>` +
+      `<td class="tn">${chipOf(r.id)}${esc(teamOf(r.id).name)}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td>` +
+      `<td>${r.gf - r.ga > 0 ? '+' : ''}${r.gf - r.ga}</td><td class="pt">${r.pts}</td></tr>`).join('');
+    return `<table class="gtab"><caption>グループ${g}</caption><tr><th></th><th style="text-align:left">チーム</th><th>試</th><th>勝</th><th>分</th><th>敗</th><th>得失</th><th>点</th></tr>${rows}</table>`;
+  }).join('');
+  let side = '';
+  const nm = nextMatch(c);
+  if (c.stage === 'done') {
+    side += `<div class="champ card2"><small>優勝</small><div class="t">${esc(teamOf(c.champion).name)}</div><small>${c.champion === c.my ? 'おめでとうございます！' : `あなたの成績：${cupLine(c)}`}</small></div>`;
+  } else if (nm) {
+    const opp = teamOf(nm.h === c.my ? nm.a : nm.h);
+    const style = { balanced: 'バランス', possession: 'パスでつなぐ', counter: '速攻', press: '前から奪う' }[opp.style];
+    side += `<div class="card2"><small>次の試合　${c.stage === 'group' ? `第${c.round}節` : STAGE_NAME[c.stage]}${c.stage !== 'group' ? '（引き分けならPK戦）' : ''}</small>` +
+      `<div class="vs"><span>${esc(teamOf(c.my).name)}</span><b>VS</b><span>${esc(opp.name)}</span></div><small>相手：総合${opp.rating}・${style}</small></div>`;
+  }
+  if (c.stage === 'group') {
+    const mine = c.matches.filter(m => m.h === c.my || m.a === c.my);
+    side += `<div class="sec">あなたの日程</div><div class="res">${mine.map(m => resultRow(m, `第${m.r}節`)).join('')}</div>`;
+    if (c.last.length) side += `<div class="sec" style="margin-top:8px">第${c.round - 1}節の結果</div><div class="res">${c.last.map(i => c.matches[i]).filter(m => m.h !== c.my && m.a !== c.my).map(m => resultRow(m, `${m.g}組`)).join('')}</div>`;
+  } else {
+    side += `<div class="sec">決勝トーナメント</div><div class="res">${c.semis.map((m, i) => resultRow(m, `準決勝${i + 1}`)).join('')}${c.final ? resultRow(c.final, '決勝') : ''}</div>`;
+  }
+  $('#cupSide').innerHTML = side;
+  $('#cupPlay').textContent = c.stage === 'done' ? '新しい大会' : c.stage === 'group' ? `第${c.round}節を戦う` : `${STAGE_NAME[c.stage]}を戦う`;
+  $('#cupQuit').classList.toggle('hidden', c.stage === 'done');
+  $('#cupQuit').textContent = '大会をやめる'; quitArmed = false;
+  if (c.stage === 'done' && c.champion === c.my && !c.celebrated) { c.celebrated = true; saveCup(c); sound.cheer(); }
+}
+let quitArmed = false;
+$('#cupPlay').addEventListener('click', () => {
+  sound.init(); sound.setEnabled(prefs.sound);
+  if (cup.stage === 'done') { clearCup(); cup = null; setupMode = 'cup'; renderSetup(); show('#setup'); return; }
+  const m = nextMatch(cup);
+  if (!m) return;
+  cupMatch = true;
+  startMatch({ my: cup.my, cpu: m.h === cup.my ? m.a : m.h, form: cup.form, diff: cup.diff, len: cup.len, knockout: cup.stage !== 'group' });
+});
+$('#cupHome').addEventListener('click', () => { sound.click(); show('#title'); });
+$('#cupQuit').addEventListener('click', () => {
+  // 押し間違いを防ぐため2回押しで確定
+  if (!quitArmed) { quitArmed = true; $('#cupQuit').textContent = 'もう一度押すとやめます'; setTimeout(() => { if (quitArmed) { quitArmed = false; $('#cupQuit').textContent = '大会をやめる'; } }, 3000); return; }
+  quitArmed = false; clearCup(); cup = null; sound.click(); show('#title');
+});
+
 // ---------- 起動 ----------
 applyQuality();
 $('#loading').remove();
 toTitle();
 requestAnimationFrame(t => { last = t; frame(t); });
-window.__game = { get match() { return match; }, input, prefs, sound };
+window.__game = { get match() { return match; }, get cup() { return cup; }, input, prefs, sound };

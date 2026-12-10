@@ -157,7 +157,7 @@ export class Match {
     this.switchCool -= dt;
     this.predictBall();
 
-    if (s === 'play') {
+    if (s === 'play' && !this.so) {
       this.clock += dt * this.timeScale;
       const owner = this.ball.owner;
       const pt = owner ? owner.team : this.ball.lastTeam;
@@ -167,27 +167,38 @@ export class Match {
     // 選手の意思決定
     const control = s === 'play' || s === 'set';
     for (const t of this.teams) for (const p of t.players) {
-      if (s === 'play') {
+      if (s === 'play' && this.so) {
+        // PK戦：守るGKだけが反応し、ほかの選手は見守る
+        if (p.isGK && t !== this.pending.team) this.gkThink(p, dt);
+        else { p.wx *= 0.9; p.wz *= 0.9; p.sprint = false; }
+      } else if (s === 'play') {
         if (p === this.active && t.human && !this.o.autoplay) this.humanThink(p, inp, dt);
         else this.think(p, dt);
       } else if (s === 'set') this.setThink(p, inp, dt);
       else if (s === 'goal') this.celebrateThink(p, dt);
       else { p.wx *= 0.9; p.wz *= 0.9; p.sprint = false; }
     }
-    if (s === 'play' && this.active && inp && !this.o.autoplay) this.autoSwitch(inp);
+    if (s === 'play' && !this.so && this.active && inp && !this.o.autoplay) this.autoSwitch(inp);
     if (s === 'play' && inp) this.humanPress = inp.btn.b3.down && !this.humanHasBall();
 
     this.movePlayers(dt);
     this.stepBall(dt);
 
-    if (s === 'play') {
+    if (s === 'play' && this.so) {
+      this.soWatch();
+    } else if (s === 'play') {
       this.touchCheck();
       this.rules();
       this.cpuSubs();
-    } else if (s === 'set') {
+    } else if (s === 'set' && this.state === 'set') {
+      // 蹴った直後（同じコマ内で play に移った）ならボールを止めない
       this.holdSetBall();
-    } else if (s === 'stop' && this.stateT > 1.5) {
+    } else if (s === 'stop' && this.stateT > (this.so ? 2.2 : 1.5)) {
+      if (this.so) this.soSetup(this.pending.team);
       this.goTo('prep');
+    } else if (s === 'stopEnd' && this.stateT > 2.2) {
+      this.ev('whistle', { kind: 'end' });
+      this.goTo('end'); this.ev('end', { so: this.so });
     } else if (s === 'goal' && this.stateT > 3.6) {
       this.goTo('replay');
       this.ev('replay', {});
@@ -790,7 +801,8 @@ export class Match {
     const sht = p.stat('sht');
     const speed = (15 + power * 16) * (0.82 + 0.18 * sht);
     const fat = 1.3 - 0.3 * p.stamina;
-    const spread = (0.35 + dist * 0.05) * (1.25 - sht) * (0.55 + power * 0.7) * t.err * fat;
+    const pen = this.fromSet === 'penalty' ? 0.6 : 1;
+    const spread = (0.35 + dist * 0.05) * (1.25 - sht) * (0.55 + power * 0.7) * t.err * fat * pen;
     tz += gauss() * spread * 2.4;
     let h = 0.35 + power * 1.25 + (power > 0.85 ? (power - 0.85) * 7 : 0) + gauss() * spread * 0.5;
     if (b.y > 0.5) h += 0.3;
@@ -1090,12 +1102,13 @@ export class Match {
   }
 
   // ---------------- ボールに触る ----------------
-  touchCheck() {
+  touchCheck(only) {
     const b = this.ball;
     if (b.owner) return;
     let best = null, bd = 9;
     const fresh = b.kick && this.time - b.kick.t < 0.14;
     for (const t of this.teams) for (const p of t.players) {
+      if (only && p !== only) continue;
       if (p.cool > 0) continue;
       if (fresh && t !== b.kick.team) continue;
       if (p.busy > 0 && p.diveT <= 0 && p.pose !== 9) continue;
@@ -1129,7 +1142,8 @@ export class Match {
         // セーブ判定
         const diff = sp - (12 + gkS * 13);
         const dive = p.diveT > 0;
-        const missP = clamp(0.06 + (dive ? 0.12 : 0) + Math.max(0, diff) * 0.025 - gkS * 0.12, 0.02, 0.6);
+        const pen = k.set === 'penalty' ? 0.3 : 0;
+        const missP = clamp(0.06 + pen + (dive ? 0.12 : 0) + Math.max(0, diff) * 0.025 - gkS * 0.12, 0.02, 0.6 + pen);
         if (rnd() < missP) { p.cool = 0.6; return; }
         if (diff > 0 || (dive && rnd() < 0.55)) {
           // はじく
@@ -1207,6 +1221,7 @@ export class Match {
     if (this.clock >= this.halfEnd && (!b.owner || true)) {
       this.ev('whistle', { kind: this.half === 1 ? 'double' : 'end' });
       if (this.half === 1) { this.goTo('half'); this.ev('half', {}); }
+      else if (this.o.knockout && this.teams[0].stats.goals === this.teams[1].stats.goals) this.startShootout();
       else { this.goTo('end'); this.ev('end', {}); }
       return;
     }
@@ -1262,6 +1277,11 @@ export class Match {
   // ---------------- セットプレー ----------------
   setBanner() {
     const p = this.pending;
+    if (p.shootout) {
+      const n = this.so.kicks[p.team.side].length + 1;
+      this.ev('label', { text: `PK戦　${p.team.data.short}　${n}人目　${this.taker ? this.taker.name : ''}` });
+      return;
+    }
     const names = { kickoff: 'キックオフ', throwin: 'スローイン', corner: 'コーナーキック', goalkick: 'ゴールキック', freekick: p.indirect ? '間接フリーキック' : 'フリーキック', penalty: 'ペナルティキック' };
     if (p.type !== 'throwin' && p.type !== 'goalkick') this.ev('banner', { text: names[p.type], sub: p.team.data.name, small: p.type !== 'kickoff' && p.type !== 'penalty' });
     else this.ev('label', { text: names[p.type] });
@@ -1309,7 +1329,7 @@ export class Match {
       taker.x = -d * 0.4; taker.z = 0.3;
       if (fw[1]) { fw[1].x = -d * 1.2; fw[1].z = -2.5 * d; }
     } else if (pd.type === 'penalty') {
-      taker = outfield(A).sort((a, c) => c.stat('sht') - a.stat('sht'))[0];
+      taker = pd.shootout ? this.soTaker(A) : outfield(A).sort((a, c) => c.stat('sht') - a.stat('sht'))[0];
       const gk = this.gk(D);
       if (gk) { gk.x = d * (F.HL - 0.2); gk.z = 0; }
       let i = 0;
@@ -1319,6 +1339,15 @@ export class Match {
         p.x = d * u; p.z = z; i++;
       }
       taker.x = spot.x - d * 2.2; taker.z = spot.z;
+      if (pd.shootout) {
+        // 蹴らない選手はセンターサークルで肩を組んで待つ
+        for (const t of this.teams) {
+          const row = t.players.filter(p => p !== taker && p !== gk && !p.isGK);
+          row.forEach((p, k) => { p.x = d * (t === this.teams[0] ? 0.6 : 2.0); p.z = (k - (row.length - 1) / 2) * 1.05; });
+        }
+        const og = this.gk(A);
+        if (og) { og.x = d * (F.HL - 1.5); og.z = -(F.boxHW - 1); }
+      }
     } else if (pd.type === 'corner') {
       taker = outfield(A).sort((a, c) => c.stat('pas') - a.stat('pas'))[0];
       const sz = Math.sign(spot.z);
@@ -1378,7 +1407,7 @@ export class Match {
     if (A.human && !taker.isGK) { this.active = taker; this.ev('active', { p: taker }); }
     else if (A.human && taker.isGK) this.manualSwitchAny();
     else if (!this.active || !this.active.onPitch) this.manualSwitchAny();
-    this.setDelay = A.human && !taker.isGK && !this.o.autoplay ? 1e9 : (pd.type === 'kickoff' ? 0.9 : pd.type === 'penalty' ? 1.6 : 1.1 + rnd() * 0.8);
+    this.setDelay = A.human && !taker.isGK && !this.o.autoplay ? 1e9 : (pd.type === 'kickoff' ? 0.9 : pd.type === 'penalty' ? (pd.shootout ? 2.6 : 1.6) : 1.1 + rnd() * 0.8);
     this.penaltyGuess = 0;
   }
 
@@ -1454,8 +1483,10 @@ export class Match {
   }
 
   gkPenaltyDive(gk, side) {
-    if (side === 0) return;
+    if (!gk) return;
     const d = gk.team.dir;
+    // 真ん中に残ると決めたGKもその場で構えたまま動かない（キックを見てから反応はしない）
+    if (side === 0) { gk.diveT = 0.55; gk.busy = 0.9; gk.vx = gk.vz = gk.wx = gk.wz = 0; gk.face = d > 0 ? 0 : Math.PI; return; }
     gk.diveT = 0.9; gk.busy = 1.5;
     gk.face = d > 0 ? 0 : Math.PI;
     gk.pose = side * d > 0 ? 8 : 3; gk.poseT = 0;
@@ -1472,10 +1503,7 @@ export class Match {
       }
       case 'penalty': {
         const aim = pick([-0.85, -0.6, 0.6, 0.85, 0.1]);
-        if (t.opp.human) {
-          const gk = this.gk(t.opp);
-          this.gkPenaltyDive(gk, this.penaltyGuess);
-        }
+        this.gkPenaltyDive(this.gk(t.opp), t.opp.human && !this.o.autoplay ? this.penaltyGuess : pick([-1, 0, 1]));
         return this.shoot(p, 0.55 + rnd() * 0.35, aim);
       }
       case 'corner': {
@@ -1513,6 +1541,60 @@ export class Match {
         return this.execPass(p, q || t.players[1], 'ground');
       }
     }
+  }
+
+  // ---------------- PK戦 ----------------
+  startShootout() {
+    const first = rnd() < 0.5 ? 0 : 1;
+    const order = this.teams.map(t => t.players.filter(p => !p.isGK).sort((a, c) => c.stat('sht') - a.stat('sht')));
+    this.so = { score: [0, 0], kicks: [[], []], first, order, winner: -1 };
+    this.ev('shootout', { first: this.teams[first] });
+    this.comment('決着はPK戦へ', true);
+    this.soSetup(this.teams[first]);
+    this.goTo('stop', { type: 'penalty', team: this.teams[first], shootout: true });
+  }
+
+  // 蹴るチームが常に同じゴール（+x側）を狙うように向きを合わせる
+  soSetup(A) { A.dir = 1; A.opp.dir = -1; }
+
+  soTaker(t) {
+    const o = this.so.order[t.side].filter(p => p.onPitch && !p.off);
+    return o[this.so.kicks[t.side].length % o.length];
+  }
+
+  soWatch() {
+    const b = this.ball, gk = this.gk(this.pending.team.opp);
+    if (b.x > F.HL + BR) {
+      const inGoal = Math.abs(b.z) < F.goalHW - BR * 0.5 && b.y < F.goalH;
+      if (inGoal) { b.inNet = 1; b.netHit = false; }
+      return this.soResult(inGoal);
+    }
+    if (gk) this.touchCheck(gk);
+    const sp = hyp(b.vx, b.vz);
+    const back = b.vx < -0.5 && b.x < F.HL - 3;
+    if (b.owner || back || Math.abs(b.z) > F.HW || this.stateT > 3.5 || (this.stateT > 0.6 && sp < 0.6)) this.soResult(false);
+  }
+
+  soResult(scored) {
+    const so = this.so, A = this.pending.team, i = A.side;
+    so.kicks[i].push(scored);
+    if (scored) so.score[i]++;
+    const [ka, kb] = [so.kicks[0].length, so.kicks[1].length], [a, c] = so.score;
+    const rem = k => Math.max(0, 5 - so.kicks[k].length);
+    let w = -1;
+    if (Math.min(ka, kb) < 5 || ka !== kb) {
+      if (ka <= 5 && kb <= 5) { if (a + rem(0) < c) w = 1; else if (c + rem(1) < a) w = 0; }
+    } else if (a !== c) w = a > c ? 0 : 1;
+    this.ev('pk', { team: A, scored, taker: this.taker });
+    this.comment(scored ? pick([`${this.taker.name}、決めた！`, `${this.taker.name}、冷静に沈めた`]) : pick([`${this.taker.name}、外した！`, `${this.taker.name}のキックは決まらず`]), true);
+    if (w >= 0) {
+      so.winner = w;
+      this.goTo('stopEnd');
+      return;
+    }
+    const fk = so.kicks[so.first].length, sk = so.kicks[1 - so.first].length;
+    const next = this.teams[fk === sk ? so.first : 1 - so.first];
+    this.goTo('stop', { type: 'penalty', team: next, shootout: true });
   }
 
   cpuSub(t, thr) {
