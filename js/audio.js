@@ -21,14 +21,22 @@ export class Sound {
       for (let i = 0; i < len; i++) { last = last * 0.97 + (Math.random() * 2 - 1) * 0.03; d[i] = last * 8 + (Math.random() * 2 - 1) * 0.15; }
     }
     this.noiseBuf = buf;
-    const src = c.createBufferSource();
-    src.buffer = buf; src.loop = true;
-    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 600; bp.Q.value = 0.6;
-    this.crowdFilter = bp;
     this.crowdGain = c.createGain(); this.crowdGain.gain.value = 0.0;
-    src.connect(bp).connect(this.crowdGain).connect(this.master);
-    src.start();
-    this.crowdBase = 0.22;
+    this.crowdGain.connect(this.master);
+    const layer = (freq, q, g, rate) => {
+      const src = c.createBufferSource();
+      src.buffer = buf; src.loop = true; src.playbackRate.value = rate;
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = q;
+      const lg = c.createGain(); lg.gain.value = g;
+      src.connect(bp).connect(lg).connect(this.crowdGain);
+      src.start(0, Math.random() * 2);
+      return bp;
+    };
+    this.crowdFilter = layer(600, 0.6, 1.0, 1);   // 歓声の中心
+    layer(260, 0.9, 0.9, 0.83);                  // 低いどよめき
+    this.crowdHigh = layer(1900, 1.2, 0.35, 1.13); // 高い声
+    this.crowdBase = 0.34;
+    this.chantOn = false; this.chantT = 4; this.beatT = 0;
   }
 
   setEnabled(on) {
@@ -40,13 +48,14 @@ export class Sound {
   setExcitement(v, active = true) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    const g = active ? this.crowdBase + v * 0.25 : 0.05;
+    const g = active ? this.crowdBase + v * 0.35 : 0.05;
     this.crowdGain.gain.setTargetAtTime(g, t, 0.4);
     this.crowdFilter.frequency.setTargetAtTime(500 + v * 500, t, 0.5);
+    this.crowdHigh.frequency.setTargetAtTime(1700 + v * 900, t, 0.5);
   }
 
-  _noise(dur, freq, q, gain, type = 'bandpass', attack = 0.005) {
-    const c = this.ctx, t = c.currentTime;
+  _noise(dur, freq, q, gain, type = 'bandpass', attack = 0.005, when = 0) {
+    const c = this.ctx, t = c.currentTime + when;
     const s = c.createBufferSource(); s.buffer = this.noiseBuf;
     const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
     const g = c.createGain();
@@ -110,16 +119,66 @@ export class Sound {
 
   cheer() {
     if (!this.ctx) return;
-    for (let i = 0; i < 3; i++) {
-      const n = this._noise(4.5, 700 + i * 500, 0.7, 0.6, 'bandpass', 0.3);
-      n.f.frequency.linearRampToValueAtTime(1200 + i * 600, n.t + 1);
+    for (let i = 0; i < 4; i++) {
+      const n = this._noise(6, 400 + i * 550, 0.7, 0.65, 'bandpass', 0.25);
+      n.f.frequency.linearRampToValueAtTime(900 + i * 700, n.t + 1);
+      n.f.frequency.linearRampToValueAtTime(600 + i * 450, n.t + 5);
     }
+    this.applause(5, 0.25);
+    this.chantOn = true; this.chantT = 14; this.beatT = 3.5;
   }
 
   boo() {
     if (!this.ctx) return;
     const n = this._noise(1.4, 220, 2, 0.4, 'bandpass', 0.2);
     n.f.frequency.linearRampToValueAtTime(160, n.t + 1.3);
+  }
+
+  // 手拍子1回分（大勢の手拍子は少しずつずらして重ねる）
+  _clap(when, gain, n = 10) {
+    for (let i = 0; i < n; i++) this._noise(0.05, 1400 + Math.random() * 1400, 1.1, gain * (0.5 + Math.random() * 0.5), 'bandpass', 0.002, when + Math.random() * 0.035);
+  }
+  _drum(when, gain) {
+    this._tone(78, 0.22, gain, 'sine', when, 46);
+    this._noise(0.12, 180, 0.8, gain * 0.5, 'lowpass', 0.003, when);
+  }
+
+  applause(dur = 3, gain = 0.22) {
+    if (!this.ctx) return;
+    const n = Math.floor(dur * 45);
+    for (let i = 0; i < n; i++) {
+      const w = Math.random() * dur;
+      const fade = 1 - w / dur;
+      this._noise(0.05, 1500 + Math.random() * 1500, 1, gain * fade * (0.4 + Math.random() * 0.6), 'bandpass', 0.002, w);
+    }
+  }
+
+  // シュートの瞬間に観客が沸く
+  rise() {
+    if (!this.ctx) return;
+    for (let i = 0; i < 2; i++) {
+      const n = this._noise(1.4, 450 + i * 700, 0.8, 0.42, 'bandpass', 0.25);
+      n.f.frequency.linearRampToValueAtTime(800 + i * 900, n.t + 0.6);
+    }
+  }
+
+  // 応援：太鼓と手拍子が波のように来る
+  update(dt, playing) {
+    if (!this.ctx) return;
+    this.chantT -= dt;
+    if (!playing) return;
+    if (this.chantOn) {
+      this.beatT -= dt;
+      if (this.beatT <= 0) {
+        // ドン・ドン・パン・パン・パン
+        this._drum(0, 0.32); this._drum(0.4, 0.32);
+        this._clap(0.8, 0.12); this._clap(1.0, 0.12); this._clap(1.2, 0.14);
+        this.beatT = 1.6;
+      }
+      if (this.chantT <= 0) { this.chantOn = false; this.chantT = 12 + Math.random() * 18; }
+    } else if (this.chantT <= 0) {
+      this.chantOn = true; this.chantT = 10 + Math.random() * 8; this.beatT = 0;
+    }
   }
 
   click() { if (this.ctx) this._tone(880, 0.06, 0.12, 'sine'); }
