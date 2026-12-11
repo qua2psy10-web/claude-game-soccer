@@ -440,7 +440,16 @@ function frame(now) {
     const showRing = a && !replay && (match.state === 'play' || match.state === 'set');
     ring.visible = !!showRing;
     if (showRing) { ring.position.x = a.x; ring.position.z = a.z; ring.scale.setScalar(1 + Math.sin(now / 160) * 0.06); }
-    const r = match.pass && match.pass.to && !match.ball.owner && match.pass.to !== a ? match.pass.to : null;
+    let r = match.pass && match.pass.to && !match.ball.owner && match.pass.to !== a ? match.pass.to : null;
+    // ドリブル中は、今パスを出したら受ける味方を薄く示す
+    let preview = false;
+    if (!r && a && match.state === 'play' && match.ball.owner === a && !replay) {
+      const mag = Math.hypot(input.x, input.y);
+      const dx = mag > 0.25 ? input.x / mag : Math.cos(a.face), dz = mag > 0.25 ? input.y / mag : Math.sin(a.face);
+      r = match.findTarget(a, dx, dz, 'ground', true) || match.findTarget(a, dx, dz, 'ground', mag > 0.25 ? 'wide' : false);
+      preview = !!r;
+    }
+    recvRing.material.opacity = preview ? 0.55 : 0.7; recvRing.scale.setScalar(preview ? 1.4 : 1);
     recvRing.visible = !!r && !replay;
     if (r) { recvRing.position.x = r.x; recvRing.position.z = r.z; }
     const tk = match.taker;
