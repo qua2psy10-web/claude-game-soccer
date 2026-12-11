@@ -45,7 +45,9 @@ export class Sound {
     }
     this.noiseBuf = buf;
     this.crowdGain = c.createGain(); this.crowdGain.gain.value = 0.0;
-    this.crowdGain.connect(this.master);
+    // 実況が話している間は観客の声を少し下げる
+    this.duckGain = c.createGain(); this.duckGain.gain.value = 1;
+    this.crowdGain.connect(this.duckGain).connect(this.master);
     const layer = (freq, q, g, rate) => {
       const src = c.createBufferSource();
       src.buffer = buf; src.loop = true; src.playbackRate.value = rate;
@@ -66,6 +68,11 @@ export class Sound {
     this.enabled = on;
     if (this.html) { if (on) this.html.play().catch(() => {}); else this.html.pause(); }
     if (this.master) this.master.gain.setTargetAtTime(on ? 0.9 : 0, this.ctx.currentTime, 0.05);
+  }
+
+  duck(on) {
+    if (!this.duckGain) return;
+    this.duckGain.gain.setTargetAtTime(on ? 0.5 : 1, this.ctx.currentTime, 0.12);
   }
 
   // 0〜1：ゴール前に近いほど観客が沸く

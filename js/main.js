@@ -5,6 +5,7 @@ import { createRenderer, buildStadium, makeBall, makePlayerMesh, animatePlayer }
 import { Match } from './match.js';
 import { Input } from './controls.js';
 import { Sound } from './audio.js';
+import { Voice, rd, teamFull, teamShort, pick } from './voice.js';
 import { createCup, loadCup, saveCup, clearCup, nextMatch, recordUser, standings, winner, played, cupLine, GROUPS, STAGE_NAME } from './tournament.js';
 
 const $ = s => document.querySelector(s);
@@ -13,7 +14,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 // ---------- 設定の保存 ----------
 const PREF_KEY = 'fieldstriker11.prefs';
-const prefs = Object.assign({ my: 'chk', cpu: 'wan', form: null, diff: 'normal', len: 5, cam: 1, sound: true, quality: 'high', speed: 0.8 },
+const prefs = Object.assign({ my: 'chk', cpu: 'wan', form: null, diff: 'normal', len: 5, cam: 1, sound: true, quality: 'high', speed: 0.8, voice: true },
   (() => { try { return JSON.parse(localStorage.getItem(PREF_KEY)) || {}; } catch { return {}; } })());
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { /* 保存できない環境 */ } };
 
@@ -59,7 +60,11 @@ document.addEventListener('dblclick', e => e.preventDefault());
 const input = new Input($('#controls'));
 const sound = new Sound();
 // iPhoneでは別アプリから戻ると音が止まるので、画面に触れるたびに再開を試みる
-const wakeAudio = () => { if (sound.ctx) sound.unlock(); };
+const voice = new Voice();
+voice.onDuck = on => sound.duck(on);
+const applyVoice = () => { voice.enabled = prefs.voice && prefs.sound; if (!voice.enabled) voice.stop(); };
+applyVoice();
+const wakeAudio = () => { if (sound.ctx) sound.unlock(); voice.unlock(); };
 window.addEventListener('pointerdown', wakeAudio, true);
 window.addEventListener('touchend', wakeAudio, true);
 window.addEventListener('keydown', wakeAudio, true);
@@ -125,8 +130,99 @@ function showLabel(text) {
   clearTimeout(labelTimer); labelTimer = setTimeout(() => el.classList.remove('on'), 1400);
 }
 
+// ---------- 実況の音声 ----------
+// 優先度：5 ゴール ＞ 4 試合の節目・PK ＞ 3 セーブ・カード ＞ 2 シュート ＞ 1 セットプレー ＞ 0.5 選手名
+function commentate(type, d) {
+  if (!voice.enabled || !match) return;
+  const [A, B] = match.teams;
+  const nm = p => (p ? rd(p.name) : '');
+  const score = () => `${A.stats.goals}対${B.stats.goals}`;
+  switch (type) {
+    case 'kick':
+      if (match.so) break;
+      if (d.type === 'shot') voice.say(pick([`${nm(d.p)}、シュート！`, `${nm(d.p)}、打った！`, `${nm(d.p)}、狙った！`]), 2, { rate: 1.25 });
+      else if (d.type === 'header') voice.say(`${nm(d.p)}、ヘディング！`, 2, { rate: 1.25 });
+      break;
+    case 'goal': {
+      const t = d.team, mine = t.human;
+      if (d.own) voice.say('オウンゴール！', 5, { rate: 1.2 });
+      else if (mine) voice.say(pick([`ゴール！ ${nm(d.scorer)}！`, `決めたー！ ${nm(d.scorer)}！`, `ゴール！ ${teamShort(t)}、${nm(d.scorer)}！`]), 5, { rate: 1.2, pitch: 1.15 });
+      else voice.say(pick([`ゴール。${teamShort(t)}、${nm(d.scorer)}に決められました`, `決められました。${nm(d.scorer)}のゴールです`]), 5, { rate: 1.1 });
+      voice.later(3400, () => { if (mode === 'match') voice.say(`これで${teamShort(A)}、${score()}`, 3); });
+      break;
+    }
+    case 'save':
+      if (match.so) break;
+      if (d.caught) { if (voice.quietFor > 1) voice.say(pick([`キーパー${nm(d.p)}、キャッチ`, `${nm(d.p)}、がっちり押さえました`]), 1.5); }
+      else voice.say(pick([`${nm(d.p)}、ナイスセーブ！`, `止めた！ キーパー${nm(d.p)}！`, `${nm(d.p)}、はじき出した！`]), 3, { rate: 1.2 });
+      break;
+    case 'post': voice.say(d.bar ? 'クロスバー！' : 'ポスト！', 3, { rate: 1.2 }); break;
+    case 'ooh': if (!match.so) voice.say(pick(['惜しい！', 'わずかに外れました', '枠をとらえられません', 'あー、惜しい！']), 2); break;
+    case 'foul':
+      if (d.type === 'penalty') voice.say('ファウル！ PKです！', 4, { rate: 1.2 });
+      else if (!d.card) voice.say(pick(['ファウルです', `${nm(d.off)}のファウル`]), 1);
+      break;
+    case 'card':
+      if (d.color === 'yellow') voice.say(`イエローカード。${nm(d.p)}`, 3);
+      else voice.say(`レッドカード！ ${nm(d.p)}、退場です`, 4);
+      break;
+    case 'offside': voice.say('オフサイドです', 2); break;
+    case 'banner':
+      if (d.text === 'コーナーキック') voice.say(pick(['コーナーキック', `${teamShort(match.pending.team)}のコーナーキック`]), 1);
+      else if (d.text === 'フリーキック') voice.say(`${teamShort(match.pending.team)}のフリーキック`, 1);
+      else if (d.text === 'ペナルティキック') voice.say(`キッカーは${nm(match.taker)}`, 3);
+      break;
+    case 'label':
+      if (match.so && match.pending && match.pending.shootout && match.taker) {
+        const n = match.so.kicks[match.pending.team.side].length + 1;
+        voice.say(`${teamShort(match.pending.team)}、${n}人目、${nm(match.taker)}`, 2);
+      }
+      break;
+    case 'half': voice.say(`前半終了。${teamShort(A)}、${score()}`, 4); break;
+    case 'shootout': voice.say('決着はPK戦にもつれこみます', 4); break;
+    case 'pk':
+      if (d.scored) voice.say(pick([`決めました！`, `${nm(d.taker)}、決めた！`, '落ち着いて決めました']), 4, { rate: 1.2 });
+      else if (d.saved) voice.say(d.team.human ? pick(['止められた！', `${nm(d.taker)}、キーパーに止められました`]) : pick(['止めた！', 'キーパーが止めた！']), 4, { rate: 1.2 });
+      else voice.say(d.team.human ? pick(['外れた！', `${nm(d.taker)}、枠を外しました`]) : pick(['外した！', '枠の外！ 失敗です']), 4, { rate: 1.2 });
+      break;
+    case 'end': {
+      const so = d.so || match.so;
+      const diff = A.stats.goals - B.stats.goals || (so ? so.score[0] - so.score[1] : 0);
+      let txt;
+      if (so) txt = `PK戦、${so.score[0]}対${so.score[1]}。${teamShort(diff > 0 ? A : B)}の勝利です`;
+      else if (diff > 0) txt = `試合終了！ ${teamShort(A)}、${score()}で勝利です！`;
+      else if (diff < 0) txt = `試合終了。${score()}、${teamShort(A)}は敗れました`;
+      else txt = `試合終了。${score()}、引き分けです`;
+      // 大会の結果はこのあと記録されるので、優勝かどうかは少し後で見る
+      voice.later(600, () => {
+        if (cupMatch && cup && cup.stage === 'done' && cup.champion === cup.my) txt += '。そして、優勝です！';
+        voice.say(txt, 4, diff > 0 ? { pitch: 1.1 } : {});
+      });
+      break;
+    }
+  }
+}
+// ボールの動きに合わせて、手が空いているときに選手名などを入れる
+let flowOwner = null, flowChance = null;
+function commentateFlow() {
+  if (!voice.enabled || match.state !== 'play' || match.so) return;
+  const o = match.ball.owner;
+  if (o && o !== flowOwner && !o.isGK) {
+    flowOwner = o;
+    const gd = Math.abs(match.goalX(o.team) - o.x);
+    if (gd < 30 && flowChance !== o.team && voice.quietFor > 2) {
+      flowChance = o.team;
+      voice.say(o.team.human ? pick([`${teamShort(o.team)}、チャンス！`, `${rd(o.name)}、ゴール前！`]) : pick([`${teamShort(o.team)}が攻め込みます`, '危ない！']), 1, { rate: 1.2 });
+    } else if (voice.quietFor > 2.5 && Math.random() < 0.45) {
+      voice.say(rd(o.name), 0.5, { rate: 1.1 });
+    }
+    if (gd > 45) flowChance = null;
+  } else if (!o) flowOwner = null;
+}
+
 function onEvent(type, d) {
   const demo = mode !== 'match';
+  if (!demo) commentate(type, d);
   switch (type) {
     case 'kick':
       if (!demo || Math.random() < 0.5) sound.kick(d.power);
@@ -457,7 +553,7 @@ function frame(now) {
     aimArrow.visible = !!aiming;
     if (aiming) { aimArrow.position.set(match.ball.x, 0, match.ball.z); aimArrow.rotation.y = -Math.atan2(match.aim.z, match.aim.x); }
     if (!replay) {
-      updateClock(); updateButtons(); drawMini();
+      updateClock(); updateButtons(); drawMini(); commentateFlow();
       const ch = match.shotCharging && input.btn.b2.down;
       $('#power').classList.toggle('hidden', !ch);
       if (ch) $('#power i').style.width = (clamp(input.btn.b2.held / 0.85, 0.15, 1) * 100) + '%';
@@ -484,6 +580,7 @@ function startDemo() {
 
 function toTitle(screen = '#title') {
   mode = 'title'; paused = false; cupMatch = false;
+  voice.stop();
   $('#hud').classList.add('hidden'); $('#controls').classList.add('hidden'); $('#fade').classList.remove('on');
   if (screen === '#cup') renderCup();
   show(screen);
@@ -555,6 +652,9 @@ function startMatch(opts) {
   input.reset(); lastLabels = ''; lastClockText = '';
   updateScore();
   sound.whistle('long');
+  voice.stop();
+  const intro = cupMatch ? ({ group: `大会、第${cup.round}節。`, semi: '準決勝です。', final: 'いよいよ決勝です。' }[cup.stage] || '') : '';
+  voice.later(900, () => { if (mode === 'match') voice.say(`${intro}${teamFull(match.teams[0])}対${teamFull(match.teams[1])}、まもなくキックオフです`, 2); });
   showComment(cupMatch ? `${cupLine(cup)}　${match.teams[0].data.name} 対 ${match.teams[1].data.name}` : `${match.teams[0].data.name} 対 ${match.teams[1].data.name}、まもなくキックオフ`);
   try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); } catch { /* 全画面不可 */ }
 }
@@ -564,6 +664,8 @@ function pause() {
   paused = true; input.reset();
   $('#camBtn').textContent = `カメラ：${CAMS[prefs.cam].name}`;
   $('#sndBtn').textContent = `サウンド：${prefs.sound ? 'オン' : 'オフ'}`;
+  $('#voiceBtn').textContent = `実況：${prefs.voice ? 'オン' : 'オフ'}`;
+  voice.stop();
   $('#qualBtn').textContent = `画質：${prefs.quality === 'high' ? '高' : '軽量'}`;
   $('#speedBtn').textContent = `スピード：${speedName()}`;
   $('#openSubs').classList.toggle('hidden', !!match.so);
@@ -580,7 +682,8 @@ function resume() {
 $('#pauseBtn').addEventListener('pointerdown', e => { e.stopPropagation(); pause(); });
 $('#resume').addEventListener('click', resume);
 $('#camBtn').addEventListener('click', () => { prefs.cam = (prefs.cam + 1) % 3; savePrefs(); $('#camBtn').textContent = `カメラ：${CAMS[prefs.cam].name}`; });
-$('#sndBtn').addEventListener('click', () => { prefs.sound = !prefs.sound; sound.setEnabled(prefs.sound); savePrefs(); $('#sndBtn').textContent = `サウンド：${prefs.sound ? 'オン' : 'オフ'}`; });
+$('#sndBtn').addEventListener('click', () => { prefs.sound = !prefs.sound; sound.setEnabled(prefs.sound); applyVoice(); savePrefs(); $('#sndBtn').textContent = `サウンド：${prefs.sound ? 'オン' : 'オフ'}`; });
+$('#voiceBtn').addEventListener('click', () => { prefs.voice = !prefs.voice; applyVoice(); savePrefs(); $('#voiceBtn').textContent = `実況：${prefs.voice ? 'オン' : 'オフ'}`; });
 $('#speedBtn').addEventListener('click', () => {
   const i = SPEEDS.findIndex(s => s[0] === prefs.speed);
   prefs.speed = SPEEDS[(i + 1) % SPEEDS.length][0];
@@ -655,6 +758,7 @@ $('#htGo').addEventListener('click', () => {
     startMatch(lastOpts); return;
   }
   match.resumeSecondHalf();
+  voice.later(700, () => voice.say('後半、キックオフです', 2));
   paused = false; show(null); $('#controls').classList.remove('hidden'); input.reset(); last = performance.now();
   sound.whistle('long');
 });

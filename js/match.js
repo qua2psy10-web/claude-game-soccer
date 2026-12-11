@@ -1083,7 +1083,7 @@ export class Match {
           if (vn < 0) {
             b.vx -= 1.75 * vn * nx; b.vz -= 1.75 * vn * nz;
             b.x = gx + s * 0.06 + nx * 0.17; b.z = t * F.goalHW + nz * 0.17;
-            if (Math.abs(vn) > 4) { this.ev('post', {}); this.comment('ポストに当たった！', true); }
+            if (Math.abs(vn) > 4) { this.ev('post', { bar: false }); this.comment('ポストに当たった！', true); }
           }
         }
       }
@@ -1094,7 +1094,7 @@ export class Match {
           if (vn < 0) {
             b.vx -= 1.75 * vn * nx; b.vy -= 1.75 * vn * ny;
             b.x = gx + s * 0.06 + nx * 0.17; b.y = F.goalH + ny * 0.17;
-            if (Math.abs(vn) > 4) { this.ev('post', {}); this.comment('クロスバー直撃！', true); }
+            if (Math.abs(vn) > 4) { this.ev('post', { bar: true }); this.comment('クロスバー直撃！', true); }
           }
         }
       }
@@ -1593,7 +1593,9 @@ export class Match {
     if (Math.min(ka, kb) < 5 || ka !== kb) {
       if (ka <= 5 && kb <= 5) { if (a + rem(0) < c) w = 1; else if (c + rem(1) < a) w = 0; }
     } else if (a !== c) w = a > c ? 0 : 1;
-    this.ev('pk', { team: A, scored, taker: this.taker });
+    const b = this.ball;
+    const saved = !scored && !!((b.owner && b.owner.isGK) || (b.kick && b.kick.type === 'save'));
+    this.ev('pk', { team: A, scored, saved, taker: this.taker });
     this.comment(scored ? pick([`${this.taker.name}、決めた！`, `${this.taker.name}、冷静に沈めた`]) : pick([`${this.taker.name}、外した！`, `${this.taker.name}のキックは決まらず`]), true);
     if (w >= 0) {
       so.winner = w;
