@@ -321,8 +321,10 @@ export class Match {
       if (B.b3.pressed) p.queued = { k: 'through', t: this.time };
       if (B.b4.pressed) p.queued = { k: 'lob', t: this.time };
       if (incoming) {
-        // 何も入力がなければ自動でボールへ寄る
-        if (mag < 0.2) { const ic = this.intercept(p); this.steer(p, ic.x, ic.z, true); }
+        // パスを受ける選手は自動でボールを迎えに行く。
+        // パスを出したときのスティックが倒れたままだと逆へ走ってしまうので、一度スティックを離すまでは操作を受け付けない
+        if (mag < 0.2) this.recvLock = false;
+        if (this.recvLock || mag < 0.2) { const ic = this.intercept(p); this.steer(p, ic.x, ic.z, true); }
         return;
       }
     }
@@ -696,7 +698,7 @@ export class Match {
     this.fromSet = null;
     if (type !== 'shot' && type !== 'header' && type !== 'clear' && target) {
       this.pass = { from: p, to: target, t: this.time }; p.team.stats.passes++;
-      if (p.team.human && target !== this.active) this.setActive(target);
+      if (p.team.human && target !== this.active) { this.setActive(target); this.recvLock = true; }
     } else this.pass = null;
     for (const q of p.team.players) q.queued = q === target ? q.queued : null;
     this.ev('kick', { power: clamp(hyp(vx, vy, vz) / 30, 0.1, 1), p, type });
@@ -728,7 +730,7 @@ export class Match {
       const rx = q.x - b.x, rz = q.z - b.z, d = hyp(rx, rz);
       if (d < 2.5) continue;
       const cosA = (rx * dx + rz * dz) / d;
-      if (cosA < (strict ? 0.6 : -0.2)) continue;
+      if (cosA < (strict === 'wide' ? 0.2 : strict ? 0.6 : -0.2)) continue;
       let s = cosA * 3 - d / (kind === 'lob' ? 60 : 28) - this.laneBlock(p.team, b.x, b.z, q.x, q.z) * (kind === 'lob' ? 0.2 : 1.2);
       if (kind === 'lob' && d < 12) s -= 1;
       if (q.isGK) s -= 1.5;
@@ -738,8 +740,13 @@ export class Match {
   }
 
   doPass(p, kind, dx, dz, hasDir) {
-    const q = this.findTarget(p, dx, dz, kind, true) || (hasDir ? null : this.findTarget(p, dx, dz, kind, false));
+    // スティックの向きに近い味方 → いなければ少し広い範囲から探す。誰もいない方向のときだけ空いた所へ蹴る
+    const q = this.findTarget(p, dx, dz, kind, true) || this.findTarget(p, dx, dz, kind, hasDir ? 'wide' : false);
     if (q) return this.execPass(p, q, kind);
+    if (!hasDir) {
+      const near = p.team.players.filter(o => o !== p && !o.isGK).sort((a, c) => hyp(a.x - p.x, a.z - p.z) - hyp(c.x - p.x, c.z - p.z))[0];
+      if (near) return this.execPass(p, near, kind);
+    }
     // 受け手がいなければその方向へ蹴り出す
     const err = this.passErr(p) * gauss();
     const a = Math.atan2(dz, dx) + err;
@@ -1467,7 +1474,8 @@ export class Match {
       const a = Math.atan2(az, ax);
       return this.kick(p, Math.cos(a) * 11, 3, Math.sin(a) * 11, 0, 'throwin', null);
     }
-    this.doPass(p, kind, ax, az, true);
+    // キックオフは前に誰もいないので、向きに味方がいなければ近くの味方へ
+    this.doPass(p, kind, ax, az, pd.type !== 'kickoff');
   }
 
   penaltyKick(p, power, aim) {
