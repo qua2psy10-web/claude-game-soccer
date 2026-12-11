@@ -192,6 +192,17 @@ h1,h2,h3{margin:0;line-height:1.05}
 .cta.alt{background:transparent;color:var(--gold);border:2px solid var(--gold);box-shadow:none}
 #cupInfo p{margin:0 0 6px;font-size:13px;color:#dfe8f5;line-height:1.6}
 @media (max-height:420px){.gtab{font-size:12px;margin-bottom:4px}.gtab td{padding:2px 4px}.cuphead{margin-bottom:4px}.cuphead h2{font-size:19px}.card2{padding:6px 10px;margin-bottom:6px}}
+/* ---- 練習モード ---- */
+#practice .panel{width:min(100%,860px)}
+.teams8{grid-template-columns:repeat(8,minmax(0,1fr))}
+.prgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.prcard{text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.05);display:flex;flex-direction:column;gap:4px;min-height:44px}
+.prcard:active{border-color:var(--gold);background:rgba(255,207,51,.14)}
+.prcard b{font-size:18px;color:var(--gold)}
+.prcard span{font-size:12px;color:#dfe8f5;line-height:1.45}
+.prcard i{font-style:normal;font-size:12px;font-weight:700;color:var(--ink);margin-top:auto;padding-top:4px}
+.prcard .go{font-style:normal;display:inline-block;margin-top:6px;background:var(--gold);color:#1a1300;font-weight:900;border-radius:16px;padding:5px 12px;align-self:flex-start;font-size:13px}
+@media (max-height:420px){.prcard{padding:7px 10px}.prcard span{font-size:11px;line-height:1.35}.prcard b{font-size:16px}.prgrid{margin-top:6px}}
 #loading{position:fixed;inset:0;display:grid;place-items:center;font-weight:700;color:var(--dim)}
 </style>
 </head>
@@ -233,6 +244,7 @@ h1,h2,h3{margin:0;line-height:1.05}
   <div class="row">
     <button class="cta" id="toSetup">試合をはじめる</button>
     <button class="cta alt" id="toCup">大会モード</button>
+    <button class="ghost" id="toPractice">練習</button>
     <button class="ghost" id="toHelp">操作方法</button>
   </div>
 </section>
@@ -271,6 +283,22 @@ h1,h2,h3{margin:0;line-height:1.05}
       <button class="ghost" id="cupHome">タイトルへ</button>
       <button class="ghost" id="cupQuit">大会をやめる</button>
       <button class="cta" id="cupPlay" style="margin-left:auto">試合開始</button>
+    </div>
+  </div>
+</section>
+
+<section id="practice" class="screen hidden">
+  <div class="panel">
+    <div class="cuphead"><h2>練習モード</h2><span class="sec" style="margin:0">練習するチーム</span></div>
+    <div class="teams teams8" id="prTeams"></div>
+    <div class="prgrid" id="prCards">
+      <button class="prcard" data-k="pk"><b>PK</b><span>蹴る番と守る番が交互に来ます。蹴るときはスティックで狙ってシュートを長押し。守るときはスティックの上下でGKが跳ぶ方向を選びます。</span><i id="prRecPk"></i><em class="go">はじめる</em></button>
+      <button class="prcard" data-k="fk"><b>フリーキック</b><span>ゴール前のいろいろな位置から直接狙います。スティックの上下で左右を狙い、シュートの長押しで強さ。強めなら壁を越えて上の隅へ、強すぎるとバーの上。</span><i id="prRecFk"></i><em class="go">はじめる</em></button>
+      <button class="prcard" data-k="pass"><b>パス回し</b><span>相手に取られずにパスを何本つなげられるか。取られたり外に出たりしたら、自分のボールでやり直します。</span><i id="prRecPass"></i><em class="go">はじめる</em></button>
+    </div>
+    <div class="foot">
+      <button class="ghost" id="prBack">戻る</button>
+      <div style="margin-left:auto"><div class="sec">相手の強さ</div><div class="seg" id="prDiff"></div></div>
     </div>
   </div>
 </section>
