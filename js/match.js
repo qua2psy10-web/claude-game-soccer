@@ -50,7 +50,8 @@ export class Match {
     this.aim = { x: 1, z: 0 };
     this.cpuSubTimes = [60 * 60, 75 * 60];
     this.events = [];
-    this.goTo('prep', { type: 'kickoff', team: this.teams[0] });
+    if (o.practice) this.startPractice();
+    else this.goTo('prep', { type: 'kickoff', team: this.teams[0] });
   }
 
   _team(data, side, human, kit, formation) {
@@ -136,6 +137,11 @@ export class Match {
 
   // ---------------- 状態遷移 ----------------
   goTo(state, pending) {
+    if (this.o.practice === 'pass' && pending) {
+      // パス回し練習：相手ボールの再開はすべて自分のボールにする
+      if (!pending.team.human) pending = this.prRestart();
+      if (state === 'stop') this.prBreak();
+    }
     this.state = state; this.stateT = 0;
     if (pending) this.pending = pending;
     if (state === 'prep') { this.arranged = false; this.ev('fade', { on: true }); }
@@ -167,8 +173,8 @@ export class Match {
     // 選手の意思決定
     const control = s === 'play' || s === 'set';
     for (const t of this.teams) for (const p of t.players) {
-      if (s === 'play' && this.so) {
-        // PK戦：守るGKだけが反応し、ほかの選手は見守る
+      if (s === 'play' && (this.so || this.o.practice === 'fk')) {
+        // PK戦・FK練習：守るGKだけが反応し、ほかの選手は見守る
         if (p.isGK && t !== this.pending.team) this.gkThink(p, dt);
         else { p.wx *= 0.9; p.wz *= 0.9; p.sprint = false; }
       } else if (s === 'play') {
@@ -178,7 +184,7 @@ export class Match {
       else if (s === 'goal') this.celebrateThink(p, dt);
       else { p.wx *= 0.9; p.wz *= 0.9; p.sprint = false; }
     }
-    if (s === 'play' && !this.so && this.active && inp && !this.o.autoplay) this.autoSwitch(inp);
+    if (s === 'play' && !this.so && this.o.practice !== 'fk' && this.active && inp && !this.o.autoplay) this.autoSwitch(inp);
     if (s === 'play' && inp) this.humanPress = inp.btn.b3.down && !this.humanHasBall();
 
     this.movePlayers(dt);
@@ -186,6 +192,8 @@ export class Match {
 
     if (s === 'play' && this.so) {
       this.soWatch();
+    } else if (s === 'play' && this.o.practice === 'fk') {
+      this.fkWatch();
     } else if (s === 'play') {
       this.touchCheck();
       this.rules();
@@ -193,7 +201,7 @@ export class Match {
     } else if (s === 'set' && this.state === 'set') {
       // 蹴った直後（同じコマ内で play に移った）ならボールを止めない
       this.holdSetBall();
-    } else if (s === 'stop' && this.stateT > (this.so ? 2.2 : 1.5)) {
+    } else if (s === 'stop' && this.stateT > (this.so || this.o.practice === 'fk' ? 2.2 : 1.5)) {
       if (this.so) this.soSetup(this.pending.team);
       this.goTo('prep');
     } else if (s === 'stopEnd' && this.stateT > 2.2) {
@@ -604,7 +612,8 @@ export class Match {
     // シュートへの反応
     const k = b.kick;
     if (!b.owner && k && k.team !== t && (k.type === 'shot' || k.type === 'header') && b.vx * -d > 4) {
-      const react = t.human ? 0.17 : this.diff.react * (1.25 - p.stat('gk'));
+      // 直接FKは壁でボールが見えにくく、反応が遅れる
+      const react = (t.human ? 0.17 : this.diff.react * (1.25 - p.stat('gk'))) + (k.set === 'freekick' ? 0.45 : 0);
       if (this.time - k.t > react) {
         const tt = (p.x - b.x) / b.vx;
         if (tt > 0 && tt < 2) {
@@ -799,25 +808,40 @@ export class Match {
     const t = p.team, b = this.ball, gx = t.dir * F.HL;
     const gk = this.gk(t.opp);
     let tz;
-    if (aimZ !== null && aimZ !== undefined && Math.abs(aimZ) > 0.2) tz = clamp(aimZ, -1, 1) * (F.goalHW - 0.45);
+    if (aimZ !== null && aimZ !== undefined && Math.abs(aimZ) > 0.2) tz = clamp(aimZ, -1, 1) * (F.goalHW - (this.fromSet === 'freekick' ? 0.3 : 0.45));
     else {
       const side = gk ? (gk.z > b.z * 0.2 ? -1 : 1) : (rnd() < 0.5 ? -1 : 1);
       tz = side * (F.goalHW - 0.35 - rnd() * 1.1);
     }
     const dist = hyp(gx - b.x, tz - b.z);
     const sht = p.stat('sht');
-    const speed = (15 + power * 16) * (0.82 + 0.18 * sht);
+    let speed = (15 + power * 16) * (0.82 + 0.18 * sht);
+    const fk = this.fromSet === 'freekick';
     const fat = 1.3 - 0.3 * p.stamina;
-    const pen = this.fromSet === 'penalty' ? 0.6 : 1;
+    // 止まったボールを蹴るPK・FKはぶれを小さく
+    const pen = this.fromSet === 'penalty' ? 0.6 : this.fromSet === 'freekick' ? 0.6 : 1;
     const spread = (0.35 + dist * 0.05) * (1.25 - sht) * (0.55 + power * 0.7) * t.err * fat * pen;
     tz += gauss() * spread * 2.4;
     let h = 0.35 + power * 1.25 + (power > 0.85 ? (power - 0.85) * 7 : 0) + gauss() * spread * 0.5;
     if (b.y > 0.5) h += 0.3;
+    if (fk) {
+      // 直接FK：強さでゴールに届く高さが決まる（弱いと低く、強すぎるとバーの上）。
+      // 壁（9.15m先）を越える弧になるまで球速を落とす。弱いキックは越えきれずに壁に当たる
+      h = 0.45 + power * 2.3 + gauss() * spread * 0.35;
+      const dw = Math.min(F.circle + 0.3, dist * 0.6);
+      for (let k = 0; k < 5; k++) {
+        const tt = dist / (speed * 0.93), tw = dw / (speed * 0.93);
+        const vy = (h - b.y + 0.5 * G * tt * tt) / tt;
+        if (b.y + vy * tw - 0.5 * G * tw * tw > 2.35) break;
+        speed *= 0.95;
+      }
+    }
     h = Math.max(0.15, h);
     const tt = dist / (speed * 0.93);
     const vy = (h - b.y + 0.5 * G * tt * tt) / tt;
     const dx = gx - b.x, dz = tz - b.z, dd = hyp(dx, dz);
-    const spin = (rnd() - 0.5) * 0.04;
+    // FKは狙った側へ少し曲げる
+    const spin = fk ? 0 : (rnd() - 0.5) * 0.04;
     t.stats.shots++;
     if (Math.abs(tz) < F.goalHW && h < F.goalH) t.stats.onTarget++;
     this.kick(p, dx / dd * speed, vy, dz / dd * speed, spin, 'shot', null);
@@ -1115,7 +1139,7 @@ export class Match {
     let best = null, bd = 9;
     const fresh = b.kick && this.time - b.kick.t < 0.14;
     for (const t of this.teams) for (const p of t.players) {
-      if (only && p !== only) continue;
+      if (only && (typeof only === 'function' ? !only(p) : p !== only)) continue;
       if (p.cool > 0) continue;
       if (fresh && t !== b.kick.team) continue;
       if (p.busy > 0 && p.diveT <= 0 && p.pose !== 9) continue;
@@ -1149,7 +1173,8 @@ export class Match {
         // セーブ判定
         const diff = sp - (12 + gkS * 13);
         const dive = p.diveT > 0;
-        const pen = k.set === 'penalty' ? 0.3 : 0;
+        // PKと、FKで上の隅を狙ったボールはGKが触れても止めきれないことがある
+        const pen = k.set === 'penalty' ? 0.3 : k.set === 'freekick' ? 0.08 + (b.y > 1.7 ? 0.17 : 0) : 0;
         const missP = clamp(0.06 + pen + (dive ? 0.12 : 0) + Math.max(0, diff) * 0.025 - gkS * 0.12, 0.02, 0.6 + pen);
         if (rnd() < missP) { p.cool = 0.6; return; }
         if (diff > 0 || (dive && rnd() < 0.55)) {
@@ -1167,7 +1192,7 @@ export class Match {
         this.ev('save', { p, caught: true });
         this.comment(pick([`${p.name}がしっかりキャッチ`, `GK${p.name}、落ち着いて処理`]), true);
       }
-      if (this.pass && this.pass.from.team === t) t.stats.passOk++;
+      if (this.pass && this.pass.from.team === t) { t.stats.passOk++; this.prPass(t); }
       b.owner = p; p.hands = true; p.holdT = 0; p.pose = 10; p.poseT = 0;
       b.last = p; b.lastTeam = t; this.pass = null;
       this.onGain(p);
@@ -1185,7 +1210,7 @@ export class Match {
       p.cool = 0.35; this.pass = null;
       return;
     }
-    if (this.pass && this.pass.from.team === t && this.pass.from !== p) t.stats.passOk++;
+    if (this.pass && this.pass.from.team === t && this.pass.from !== p) { t.stats.passOk++; this.prPass(t); }
     this.pass = null;
     b.owner = p; b.last = p; b.lastTeam = t;
     b.y = BR; b.vy = 0;
@@ -1205,6 +1230,11 @@ export class Match {
   onGain(p) {
     const t = p.team;
     p.holdT = 0;
+    if (this.o.practice === 'pass' && !t.human && this.state === 'play') {
+      this.ev('whistle', { kind: 'short' });
+      this.goTo('stop', this.prRestart());
+      return;
+    }
     if (t.human && !p.isGK) this.setActive(p);
     if (this.lastGainTeam !== t) {
       this.lastGainTeam = t;
@@ -1284,7 +1314,9 @@ export class Match {
   // ---------------- セットプレー ----------------
   setBanner() {
     const p = this.pending;
+    if (this.o.practice === 'fk') return;   // FK練習は毎回の表示を出さない
     if (p.shootout) {
+      if (this.o.practice) return;
       const n = this.so.kicks[p.team.side].length + 1;
       this.ev('label', { text: `PK戦　${p.team.data.short}　${n}人目　${this.taker ? this.taker.name : ''}` });
       return;
@@ -1402,6 +1434,14 @@ export class Match {
       if (p === taker || pd.type === 'corner' || pd.type === 'penalty') continue;
       const line = Math.max(0, ...D.players.map(q => q.x * d).sort((a, c) => c - a).slice(1, 2));
       if (p.x * d > line - 0.5 && p.x * d > 0 && pd.type !== 'throwin') p.x = (line - 1) * d;
+    }
+    if (this.o.practice === 'fk' && pd.type === 'freekick') {
+      // FK練習：キッカー・壁・GK以外はボールから離れたところで待つ
+      let i = 0;
+      for (const t of this.teams) for (const p of t.players) {
+        if (p === taker || p.wall || (p.isGK && t === D)) continue;
+        p.x = spot.x - d * (14 + (i % 2) * 3); p.z = ((i % 10) - 4.5) * 4; i++;
+      }
     }
     for (const p of this.all) { p.tx = p.x; p.tz = p.z; if (!p.wall) p.face = Math.atan2(b.z - p.z, b.x - p.x); }
     this.taker = taker;
@@ -1537,9 +1577,7 @@ export class Match {
       case 'freekick': {
         const dg = hyp(gx - b.x, b.z);
         if (!pd.indirect && dg < 30 && Math.abs(b.z) < 22 && rnd() < 0.75) {
-          this.shoot(p, 0.6 + rnd() * 0.25, pick([-0.85, 0.85]));
-          b.vy += 1.2; b.spin = (b.z > 0 ? 1 : -1) * 0.05 * -d;
-          return;
+          return this.shoot(p, 0.5 + rnd() * 0.3, pick([-0.85, 0.85]));
         }
         if (dg < 40) {
           const box = t.players.filter(q => q !== p && Math.abs(q.z) < F.boxHW && (q.x * d) > F.HL - F.boxD - 3);
@@ -1597,6 +1635,14 @@ export class Match {
     const saved = !scored && !!((b.owner && b.owner.isGK) || (b.kick && b.kick.type === 'save'));
     this.ev('pk', { team: A, scored, saved, taker: this.taker });
     this.comment(scored ? pick([`${this.taker.name}、決めた！`, `${this.taker.name}、冷静に沈めた`]) : pick([`${this.taker.name}、外した！`, `${this.taker.name}のキックは決まらず`]), true);
+    if (this.o.practice) {
+      // PK練習：自分が蹴る番と守る番を交互に、終わりなく続ける
+      const pr = this.pr;
+      if (A.human) { pr.n++; if (scored) pr.ok++; } else { pr.gn++; if (!scored) pr.gok++; }
+      this.ev('practice', { pr, scored, saved, team: A });
+      this.goTo('stop', { type: 'penalty', team: A.opp, shootout: true });
+      return;
+    }
     if (w >= 0) {
       so.winner = w;
       this.goTo('stopEnd');
@@ -1605,6 +1651,76 @@ export class Match {
     const fk = so.kicks[so.first].length, sk = so.kicks[1 - so.first].length;
     const next = this.teams[fk === sk ? so.first : 1 - so.first];
     this.goTo('stop', { type: 'penalty', team: next, shootout: true });
+  }
+
+  // ---------------- 練習モード ----------------
+  startPractice() {
+    const k = this.o.practice;
+    this.pr = { kind: k, n: 0, ok: 0, gn: 0, gok: 0, streak: 0, best: 0, run: 0, total: 0 };
+    this.halfEnd = 1e12; this.cpuSubTimes = [];
+    const H = this.teams[0];
+    if (k === 'pk') {
+      const order = this.teams.map(t => t.players.filter(p => !p.isGK).sort((a, c) => c.stat('sht') - a.stat('sht')));
+      this.so = { score: [0, 0], kicks: [[], []], first: 0, order, winner: -1, practice: true };
+      this.soSetup(H);
+      this.goTo('prep', { type: 'penalty', team: H, shootout: true });
+    } else if (k === 'fk') this.goTo('prep', this.fkSpot());
+    else this.goTo('prep', { type: 'kickoff', team: H });
+  }
+
+  // ゴールから18〜30m、正面から左右40°までのどこか（ペナルティエリアの外）
+  fkSpot() {
+    const H = this.teams[0], d = H.dir;
+    let x, z;
+    do {
+      const dist = 18 + rnd() * 12, a = (rnd() * 2 - 1) * 0.7;
+      x = d * (F.HL - dist * Math.cos(a)); z = dist * Math.sin(a);
+    } while (F.HL - x * d < F.boxD + 1.5 && Math.abs(z) < F.boxHW + 1.5);
+    return { type: 'freekick', team: H, x, z };
+  }
+
+  fkWatch() {
+    const b = this.ball, A = this.pending.team, d = A.dir;
+    if (b.x * d > F.HL + BR) {
+      const inGoal = Math.abs(b.z) < F.goalHW - BR * 0.5 && b.y < F.goalH;
+      if (inGoal) { b.inNet = d; b.netHit = false; }
+      return this.fkResult(inGoal ? 'goal' : 'miss');
+    }
+    this.touchCheck(p => p.team !== A);
+    if (b.owner) return this.fkResult(b.owner.isGK ? 'save' : 'wall');
+    if (b.kick && b.kick.team !== A) {
+      if (b.kick.type === 'save') { if (this.stateT > 1.2) return this.fkResult('save'); }
+      else return this.fkResult('wall');
+    }
+    const sp = hyp(b.vx, b.vz);
+    if (Math.abs(b.z) > F.HW || this.stateT > 4 || (this.stateT > 0.6 && sp < 0.6)) this.fkResult(b.kick && b.kick.type === 'save' ? 'save' : 'miss');
+  }
+
+  fkResult(res) {
+    const pr = this.pr, ok = res === 'goal';
+    pr.n++; if (ok) { pr.ok++; pr.run++; pr.best = Math.max(pr.best, pr.run); } else pr.run = 0;
+    this.ev('practice', { pr, res, scored: ok });
+    this.goTo('stop', this.fkSpot());
+  }
+
+  // パス回し：自陣の中央付近から自分のボールでやり直す
+  prRestart() {
+    const H = this.teams[0];
+    return { type: 'freekick', team: H, x: -H.dir * 12, z: 0, indirect: true };
+  }
+
+  prPass(t) {
+    if (this.o.practice !== 'pass' || !t.human) return;
+    const pr = this.pr;
+    pr.streak++; pr.total++; pr.best = Math.max(pr.best, pr.streak);
+    this.ev('practice', { pr, pass: true });
+  }
+
+  prBreak() {
+    const pr = this.pr;
+    if (!pr || !pr.streak) return;
+    const n = pr.streak; pr.streak = 0;
+    this.ev('practice', { pr, broke: n });
   }
 
   cpuSub(t, thr) {
