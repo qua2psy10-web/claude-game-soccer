@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { F, FORMATIONS, TEAMS, DIFFICULTY, pickKits } from './data.js';
 import { createRenderer, buildStadium, makeBall, makePlayerMesh, animatePlayer, WEATHER_NAME } from './world.js';
-import { Match } from './match.js';
+import { Match, TACTICS } from './match.js';
 import { Input } from './controls.js';
 import { Sound } from './audio.js';
 import { Voice, rd, teamFull, teamShort, pick } from './voice.js';
@@ -181,6 +181,13 @@ function commentate(type, d) {
       else voice.say(`レッドカード！ ${nm(d.p)}、退場です`, 4);
       break;
     case 'offside': voice.say('オフサイドです', 2); break;
+    case 'tactic': {
+      const ts = teamShort(d.team);
+      const L = d.cpu ? { attack: `${ts}、前に人数をかけてきました`, defend: `${ts}、守りを固めてきました`, press: `${ts}、前からプレスをかけてきます`, normal: `${ts}、落ち着いた戦い方に戻しました` }
+        : { attack: `${ts}、攻撃的に前へ出ます`, defend: `${ts}、守りを固めます`, press: `${ts}、前からボールを奪いに行きます`, normal: `${ts}、いつもの戦い方に戻します` };
+      voice.say(L[d.k], 1.5);
+      break;
+    }
     case 'banner':
       if (d.text === 'コーナーキック') voice.say(pick(['コーナーキック', `${teamShort(match.pending.team)}のコーナーキック`]), 1);
       else if (d.text === 'フリーキック' && !match.pr) voice.say(`${teamShort(match.pending.team)}のフリーキック`, 1);
@@ -259,6 +266,11 @@ function onEvent(type, d) {
     case 'fade': if (!demo) $('#fade').classList.toggle('on', d.on); break;
     case 'banner': if (!demo) showBanner(d.text, d.sub, d.small ? 'small' : '', 1500); break;
     case 'label': if (!demo) showLabel(d.text); break;
+    case 'tactic':
+      if (demo) break;
+      if (!d.cpu) { showLabel(`作戦：${TACTICS[d.k]}`); updateTac(); }
+      else showComment(`${d.team.data.name}：${{ attack: '前に人数をかけてきた', defend: '守りを固めてきた', press: '前からプレスをかけてきた', normal: 'いつもの戦い方に戻した' }[d.k]}`);
+      break;
     case 'offside': if (!demo) showBanner('オフサイド', d.p.name, 'small', 1500); break;
     case 'foul':
       if (!demo && !d.off.team.human) sound.boo();
@@ -582,6 +594,7 @@ function frame(now) {
   }
   updateCamera(dt, bx, bz, special);
   env.update(dt, cam.x);
+  updateTac();
 
   if (mode === 'match') {
     const a = match.active;
@@ -618,6 +631,38 @@ function frame(now) {
   } else { ring.visible = recvRing.visible = aimArrow.visible = false; }
   renderer.render(scene, camera);
 }
+
+// ---------- 作戦 ----------
+let tacTimer = 0, tacSig = '';
+function tacAvailable() { return mode === 'match' && match && !match.pr && !match.so && !replay && !paused && !match.o.autoplay; }
+function updateTac() {
+  const ok = tacAvailable();
+  const k = match ? match.teams[0].tactic : 'normal';
+  const sig = `${ok}${k}`;
+  if (sig === tacSig) return;
+  tacSig = sig;
+  $('#tacBtn').classList.toggle('hidden', !ok);
+  $('#tacBtn').classList.toggle('on', k !== 'normal');
+  $('#tacCur').textContent = TACTICS[k];
+  for (const b of document.querySelectorAll('#tacPanel button')) b.classList.toggle('sel', b.dataset.k === k);
+  if (!ok) closeTac();
+}
+function closeTac() { $('#tacPanel').classList.add('hidden'); clearTimeout(tacTimer); }
+function openTac() {
+  $('#tacPanel').classList.remove('hidden');
+  clearTimeout(tacTimer); tacTimer = setTimeout(closeTac, 5000);
+}
+function chooseTac(k) {
+  if (!tacAvailable()) return;
+  match.setTactic(match.teams[0], k);
+  sound.click(); closeTac(); updateTac();
+}
+$('#tacBtn').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (!tacAvailable()) return;
+  if ($('#tacPanel').classList.contains('hidden')) openTac(); else closeTac();
+});
+$('#tacPanel').addEventListener('pointerdown', e => { e.stopPropagation(); const b = e.target.closest('button'); if (b) chooseTac(b.dataset.k); });
 
 // ---------- 画面遷移 ----------
 const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime', '#cup', '#practice'];
@@ -762,7 +807,9 @@ $('#speedBtn').addEventListener('click', () => {
 $('#qualBtn').addEventListener('click', () => { prefs.quality = prefs.quality === 'high' ? 'low' : 'high'; savePrefs(); applyQuality(); $('#qualBtn').textContent = `画質：${prefs.quality === 'high' ? '高' : '軽量'}`; });
 $('#quit').addEventListener('click', () => toTitle(match && match.pr ? '#practice' : cupMatch ? '#cup' : '#title'));
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-window.addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') { if (paused && !$('#pause').classList.contains('hidden')) resume(); else pause(); } });
+window.addEventListener('keydown', e => {
+  if (e.code === 'KeyT' && tacAvailable()) { const ks = Object.keys(TACTICS); chooseTac(ks[(ks.indexOf(match.teams[0].tactic) + 1) % ks.length]); return; }
+  if (e.code === 'Escape' || e.code === 'KeyP') { if (paused && !$('#pause').classList.contains('hidden')) resume(); else pause(); } });
 
 // ---------- 交代 ----------
 let subReturn = '#pause', selOut = null;

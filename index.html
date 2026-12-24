@@ -30,7 +30,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .hidden{display:none!important}
 
 /* ---- 試合中HUD ---- */
-#hud{position:fixed;inset:0;pointer-events:none;
+#hud{position:fixed;inset:0;pointer-events:none;z-index:2;
   padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
 #sb{position:absolute;top:max(8px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));display:flex;align-items:stretch;
   background:rgba(6,12,24,.88);border-radius:6px;overflow:hidden;font-weight:800;font-variant-numeric:tabular-nums;box-shadow:0 2px 10px rgba(0,0,0,.4)}
@@ -39,7 +39,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #sb .sc{background:#fff;color:#0a1326;padding:4px 9px;font-size:16px;display:flex;align-items:center}
 #sb .clk{background:var(--gold);color:#1a1300;padding:4px 8px;font-size:14px;display:flex;align-items:center;min-width:54px;justify-content:center}
 #sb .rc{display:inline-block;width:7px;height:10px;background:#e53935;border-radius:1px;margin-left:2px}
-#comment{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);max-width:46vw;
+#comment{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);max-width:min(46vw,calc(100vw - 2 * (max(10px,env(safe-area-inset-left)) + 270px)));
   background:rgba(6,12,24,.72);padding:5px 14px;border-radius:16px;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   opacity:0;transition:opacity .3s}
 #comment.on{opacity:1}
@@ -47,6 +47,17 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   border-radius:50%;background:rgba(6,12,24,.7);display:grid;place-items:center}
 #pauseBtn::before,#pauseBtn::after{content:"";position:absolute;width:5px;height:16px;background:#fff;border-radius:2px}
 #pauseBtn::before{transform:translateX(-5px)}#pauseBtn::after{transform:translateX(5px)}
+#tacBtn{position:absolute;top:max(6px,env(safe-area-inset-top));right:calc(max(10px,env(safe-area-inset-right)) + 52px);pointer-events:auto;height:44px;padding:0 14px;
+  border-radius:22px;background:rgba(6,12,24,.7);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
+#tacBtn small{font-size:10px;color:var(--dim);font-weight:700}
+#tacBtn b{font-size:13px;font-weight:800}
+#tacBtn.on{background:rgba(255,207,51,.25);box-shadow:inset 0 0 0 1px var(--gold)}
+#tacPanel{position:absolute;top:calc(max(6px,env(safe-area-inset-top)) + 50px);right:calc(max(10px,env(safe-area-inset-right)) + 140px);width:min(320px,44vw);
+  display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:6px;border-radius:10px;background:rgba(6,12,24,.88);pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+#tacPanel button{text-align:left;padding:6px 8px;border-radius:7px;border:1px solid var(--line);display:flex;flex-direction:column;gap:2px;min-height:44px}
+#tacPanel button b{font-size:13px;font-weight:800}
+#tacPanel button span{font-size:10px;color:var(--dim);line-height:1.3}
+#tacPanel button.sel{border-color:var(--gold);background:rgba(255,207,51,.16)}
 #banner{position:absolute;left:0;right:0;top:34%;text-align:center;pointer-events:none;opacity:0;transform:scale(.9);transition:opacity .25s,transform .25s}
 #banner.on{opacity:1;transform:scale(1)}
 #banner .t{display:inline-block;font-size:clamp(28px,7vw,64px);font-weight:900;letter-spacing:.04em;padding:6px 28px;
@@ -221,6 +232,13 @@ h1,h2,h3{margin:0;line-height:1.05}
   <div id="power" class="hidden"><i></i></div>
   <canvas id="mini" width="312" height="202"></canvas>
   <button id="pauseBtn" aria-label="一時停止"></button>
+  <button id="tacBtn" class="hidden"><small>作戦</small><b id="tacCur">いつもどおり</b></button>
+  <div id="tacPanel" class="hidden">
+    <button data-k="normal"><b>いつもどおり</b><span>チーム本来の戦い方</span></button>
+    <button data-k="attack"><b>攻撃的</b><span>全体を押し上げ、DFも攻めに加わる。守りは手薄になる</span></button>
+    <button data-k="defend"><b>守備的</b><span>全体を下げてゴール前を固める。攻める人数は減る</span></button>
+    <button data-k="press"><b>前から奪う</b><span>2人で相手を追い込み、高い位置で奪う。少し疲れやすい</span></button>
+  </div>
   <div id="replayTag" class="hidden">REPLAY</div>
   <button id="skip" class="hidden">スキップ ▶</button>
 </div>
@@ -328,9 +346,10 @@ h1,h2,h3{margin:0;line-height:1.05}
         <tr><td>タックル</td><td>近くで足を出して奪う</td></tr>
         <tr><td>プレス</td><td>押している間 味方も寄せる</td></tr>
         <tr><td colspan="2" style="color:var(--dim)">ボールが届く前にボタンを押すとダイレクトプレー。PKを受けるときはスティックの上下でGKが跳ぶ方向を決める。</td></tr>
+        <tr><td colspan="2" style="color:var(--dim)">右上の「作戦」で、試合中に攻撃的・守備的・前から奪うを切り替えられる。</td></tr>
       </table>
     </div>
-    <div class="foot"><span style="font-size:12px;color:var(--dim)">キーボード：矢印/WASD 移動、J パス、K シュート、L スルー、I ロング、Shift ダッシュ</span><button class="cta" id="helpBack">OK</button></div>
+    <div class="foot"><span style="font-size:12px;color:var(--dim)">キーボード：矢印/WASD 移動、J パス、K シュート、L スルー、I ロング、Shift ダッシュ、T 作戦</span><button class="cta" id="helpBack">OK</button></div>
   </div>
 </section>
 

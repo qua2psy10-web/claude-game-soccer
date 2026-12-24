@@ -2,6 +2,9 @@
 import { F, FORMATIONS, makeRoster, DIFFICULTY } from './data.js';
 
 const G = 9.81, BR = 0.11, ROLL = 2.3;
+// 作戦：前に出るほど疲れやすい
+export const TACTICS = { normal: 'いつもどおり', attack: '攻撃的', defend: '守備的', press: '前から奪う' };
+const TACTIC_FATIGUE = { normal: 1, attack: 1.15, defend: 0.85, press: 1.3 };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const hyp = Math.hypot;
@@ -59,7 +62,7 @@ export class Match {
 
   _team(data, side, human, kit, formation) {
     const t = { side, data, kit, human, formation: formation || data.formation, dir: side === 0 ? 1 : -1, subsLeft: 5,
-      style: data.style, mult: human ? 1 : this.diff.cpu, err: human ? 0.95 : this.diff.err,
+      style: data.style, tactic: 'normal', mult: human ? 1 : this.diff.cpu, err: human ? 0.95 : this.diff.err,
       stats: { goals: 0, shots: 0, onTarget: 0, passes: 0, passOk: 0, fouls: 0, corners: 0, offsides: 0, yellow: 0, red: 0, poss: 0 } };
     t.roster = makeRoster({ ...data, formation: data.formation }).map((info, i) => new Player(t, info, i));
     // フォーメーションを変えた場合は役割が近い選手を枠へ割り当てる
@@ -201,6 +204,7 @@ export class Match {
       this.touchCheck();
       this.rules();
       this.cpuSubs();
+      this.cpuTactics(dt);
     } else if (s === 'set' && this.state === 'set') {
       // 蹴った直後（同じコマ内で play に移った）ならボールを止めない
       this.holdSetBall();
@@ -277,12 +281,24 @@ export class Match {
     const b = this.ball;
     const bt = (b.x * t.dir + F.HL) / F.L;
     let shift = attacking ? 0.07 : -0.04;
-    if (!attacking && t.style === 'press') shift += 0.05;
-    if (!attacking && t.style === 'counter') shift -= 0.05;
-    if (attacking && t.style === 'counter' && f[0] === 'FW') shift += 0.04;
+    const tac = t.tactic;
+    if (tac === 'normal') {
+      if (!attacking && t.style === 'press') shift += 0.05;
+      if (!attacking && t.style === 'counter') shift -= 0.05;
+      if (attacking && t.style === 'counter' && f[0] === 'FW') shift += 0.04;
+    } else if (tac === 'attack') {
+      // 攻撃的：全体を押し上げ、守備の選手も攻撃に加わる
+      shift += attacking ? (f[0] === 'DF' ? 0.09 : 0.06) : 0.05;
+    } else if (tac === 'defend') {
+      // 守備的：全体を下げ、守備の選手は自陣に残る
+      shift -= attacking ? 0.07 : 0.07;
+    } else if (tac === 'press') {
+      if (!attacking) shift += 0.08;
+    }
     let tt = f[1] * 0.56 + bt * 0.44 + shift;
     tt = clamp(tt, 0.07, 0.9);
-    const widen = attacking ? 1.05 : 0.8;
+    if (tac === 'defend') tt = Math.min(tt, f[0] === 'DF' ? 0.44 : f[0] === 'MF' ? 0.64 : 0.9);
+    const widen = attacking ? (tac === 'attack' ? 1.12 : 1.05) : (tac === 'defend' ? 0.7 : 0.8);
     let z = f[2] * t.dir * F.HW * 0.82 * widen + b.z * (attacking ? 0.18 : 0.3);
     z = clamp(z, -F.HW + 1.5, F.HW - 1.5);
     let x = (tt * F.L - F.HL) * t.dir;
@@ -438,7 +454,10 @@ export class Match {
     const role = FORMATIONS[t.formation][p.slot][0];
     p.runT -= dt;
     const cu = carrier.x * t.dir;
-    if ((role === 'FW' || (role === 'MF' && rnd() < 0.3)) && p.runT < -2 && cu > -15 && rnd() < dt * 0.5) p.runT = 2.6;
+    const tac = t.tactic;
+    const mfRun = tac === 'attack' ? 0.6 : tac === 'defend' ? 0 : 0.3;
+    const runRate = tac === 'attack' ? 0.9 : tac === 'defend' ? 0.25 : 0.5;
+    if ((role === 'FW' || (role === 'MF' && rnd() < mfRun)) && p.runT < -2 && cu > -15 && rnd() < dt * runRate) p.runT = 2.6;
     let u = x * t.dir;
     if (p.runT > 0) {
       u = Math.min(line + 7, F.HL - 6);
@@ -466,13 +485,14 @@ export class Match {
     if (t.human) {
       const lvl = this.o.difficulty;
       const ourHalf = (c.x * t.dir) < 0;
-      const auto = lvl === 'easy' ? true : lvl === 'normal' ? (ourHalf || dC < 7) : (dC < 5 && ourHalf);
+      const auto = t.tactic === 'press' || lvl === 'easy' ? true : lvl === 'normal' ? (ourHalf || dC < 7) : (dC < 5 && ourHalf);
       if (others[0] === p && (this.humanPress || auto)) presser = true;
-      else if (others[1] === p && this.humanPress && dC < 15) presser = true;
+      else if (others[1] === p && (this.humanPress || t.tactic === 'press') && dC < 15) presser = true;
     } else {
       const deep = (c.x * t.dir) < -F.HL * 0.35;
+      const pressy = t.tactic === 'press' || (t.tactic === 'normal' && t.style === 'press');
       if (others[0] === p) presser = true;
-      else if (others[1] === p && (t.style === 'press' || deep) && dC < 16) presser = true;
+      else if (others[1] === p && (pressy || deep) && dC < (t.tactic === 'press' ? 20 : 16)) presser = true;
     }
     if (presser && !c.hands) {
       const gd = hyp(gx - c.x, -c.z) || 1;
@@ -1043,7 +1063,7 @@ export class Match {
       p.phase += sp * dt * 1.75;
       p.speed = sp;
       // スタミナ
-      const fat = this.fatigue * (1.25 - p.stat('sta') * 0.5);
+      const fat = this.fatigue * (1.25 - p.stat('sta') * 0.5) * TACTIC_FATIGUE[p.team.tactic];
       if (p.sprint && sp > 5) p.stamina -= 0.0042 * fat * dt * 10 / 10;
       else if (sp > 3) p.stamina -= 0.0006 * fat * dt;
       else p.stamina += 0.0035 * dt;
@@ -1724,6 +1744,32 @@ export class Match {
     if (!pr || !pr.streak) return;
     const n = pr.streak; pr.streak = 0;
     this.ev('practice', { pr, broke: n });
+  }
+
+  // ---------------- 作戦 ----------------
+  setTactic(t, k) {
+    if (!TACTICS[k] || t.tactic === k) return;
+    t.tactic = k;
+    this.ev('tactic', { team: t, k, cpu: !t.human || !!this.o.autoplay });
+  }
+
+  // CPUの監督：終盤、負けていれば攻め、勝っていれば守る
+  cpuTactics(dt) {
+    if (this.o.practice) return;
+    this.tacT = (this.tacT || 0) - dt;
+    if (this.tacT > 0) return;
+    this.tacT = 4;
+    const min = this.clock / 60;
+    for (const t of this.teams) {
+      if (t.human && !this.o.autoplay) continue;
+      const diff = t.stats.goals - t.opp.stats.goals;
+      let k = 'normal';
+      if (diff < 0 && (min >= 70 || (diff <= -2 && min >= 55))) k = 'attack';
+      else if (diff < 0 && min >= 60) k = t.style === 'press' ? 'press' : 'attack';
+      else if (diff > 0 && min >= 75) k = 'defend';
+      else if (diff === 0 && min >= 84 && !this.o.knockout && t.style !== 'counter') k = 'attack';
+      if (k !== t.tactic) this.setTactic(t, k);
+    }
   }
 
   cpuSub(t, thr) {
