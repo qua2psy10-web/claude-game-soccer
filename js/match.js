@@ -31,6 +31,9 @@ export class Match {
   constructor(o) {
     this.o = o;
     this.diff = DIFFICULTY[o.difficulty] || DIFFICULTY.normal;
+    // 天候：雨はボールがよく転がり、雪は止まりやすく走りにくい
+    const W = { rain: { roll: 0.72, bounce: 0.42, keep: 0.93, spd: 0.98 }, snow: { roll: 1.5, bounce: 0.34, keep: 0.8, spd: 0.93 } }[o.weather] || { roll: 1, bounce: 0.55, keep: 0.88, spd: 1 };
+    this.roll = ROLL * W.roll; this.bounce = W.bounce; this.bounceKeep = W.keep; this.spdMul = W.spd;
     this.ev = o.onEvent || (() => {});
     this.teams = [this._team(o.home, 0, !o.autoplay, o.kits[0], o.homeForm), this._team(o.away, 1, false, o.kits[1], o.awayForm)];
     this.teams[0].opp = this.teams[1]; this.teams[1].opp = this.teams[0];
@@ -120,7 +123,7 @@ export class Match {
   maxSpeed(p, sprint) {
     const top = 5.5 + p.stat('spd') * 2.9;
     const f = 0.7 + 0.3 * p.stamina;
-    return (sprint ? top : top * 0.68) * f * (this.ball.owner === p ? 0.88 : 1);
+    return (sprint ? top : top * 0.68) * f * this.spdMul * (this.ball.owner === p ? 0.88 : 1);
   }
   gk(t) { return t.players.find(p => p.isGK); }
   minuteText() {
@@ -245,10 +248,10 @@ export class Match {
       for (let k = 0; k < 2; k++) {
         if (y > BR + 0.02 || vy > 0.3) {
           vy -= G * h; x += vx * h; y += vy * h; z += vz * h;
-          if (y < BR) { y = BR; vy = vy < -1.2 ? -vy * 0.55 : 0; vx *= 0.88; vz *= 0.88; }
+          if (y < BR) { y = BR; vy = vy < -1.2 ? -vy * this.bounce : 0; vx *= this.bounceKeep; vz *= this.bounceKeep; }
         } else {
           const sp = hyp(vx, vz);
-          if (sp > 0) { const ns = Math.max(0, sp - (ROLL + sp * 0.06) * h); vx *= ns / sp; vz *= ns / sp; }
+          if (sp > 0) { const ns = Math.max(0, sp - (this.roll + sp * 0.06) * h); vx *= ns / sp; vz *= ns / sp; }
           x += vx * h; z += vz * h;
         }
       }
@@ -787,7 +790,7 @@ export class Match {
     const lenErr = 1 + gauss() * err * 0.6;
     if (kind === 'ground' || kind === 'through' || kind === 'throw') {
       const vEnd = kind === 'through' ? 5 : 8.5;
-      let v = Math.sqrt(vEnd * vEnd + 2 * (ROLL + 0.6) * d * lenErr);
+      let v = Math.sqrt(vEnd * vEnd + 2 * (this.roll + 0.6) * d * lenErr);
       v = clamp(v, 6, 27);
       if (kind === 'throw') {
         // GKのスロー：少し浮かせる
@@ -1085,12 +1088,12 @@ export class Match {
     } else {
       b.y = BR; b.vy = 0;
       const sp = hyp(b.vx, b.vz);
-      if (sp > 0) { const ns = Math.max(0, sp - (ROLL + sp * 0.06) * dt); b.vx *= ns / sp; b.vz *= ns / sp; }
+      if (sp > 0) { const ns = Math.max(0, sp - (this.roll + sp * 0.06) * dt); b.vx *= ns / sp; b.vz *= ns / sp; }
     }
     b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
     if (b.y < BR) {
       b.y = BR;
-      if (b.vy < -1.2) { b.vy = -b.vy * 0.55; b.vx *= 0.88; b.vz *= 0.88; } else b.vy = 0;
+      if (b.vy < -1.2) { b.vy = -b.vy * this.bounce; b.vx *= this.bounceKeep; b.vz *= this.bounceKeep; } else b.vy = 0;
     }
     this.goalFrame();
   }
