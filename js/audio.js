@@ -66,7 +66,7 @@ export class Sound {
     // 雨音：高い音域のノイズを流し続け、雨の日だけ聞こえるようにする
     const rs = c.createBufferSource(); rs.buffer = buf; rs.loop = true; rs.playbackRate.value = 1.7;
     const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2400;
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9000;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 6000;
     this.rainGain = c.createGain(); this.rainGain.gain.value = 0;
     rs.connect(hp).connect(lp).connect(this.rainGain).connect(this.master);
     rs.start(0, Math.random() * 2);
@@ -75,7 +75,7 @@ export class Sound {
 
   setRain(on) {
     this.rainOn = !!on;
-    if (this.rainGain) this.rainGain.gain.setTargetAtTime(on ? 0.4 : 0, this.ctx.currentTime, 0.6);
+    if (this.rainGain) this.rainGain.gain.setTargetAtTime(on ? 0.15 : 0, this.ctx.currentTime, 0.6);
   }
 
   setEnabled(on) {
