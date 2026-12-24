@@ -6,6 +6,7 @@ import { Match, TACTICS } from './match.js';
 import { Input } from './controls.js';
 import { Sound } from './audio.js';
 import { Voice, rd, teamFull, teamShort, pick } from './voice.js';
+import { loadRecords, saveRecords, clearRecords, emptyRecords, addMatch, addCup, topScorers } from './records.js';
 import { createCup, loadCup, saveCup, clearCup, nextMatch, recordUser, standings, winner, played, cupLine, GROUPS, STAGE_NAME } from './tournament.js';
 
 const $ = s => document.querySelector(s);
@@ -71,7 +72,7 @@ window.addEventListener('touchend', wakeAudio, true);
 window.addEventListener('keydown', wakeAudio, true);
 sound.enabled = prefs.sound;
 let match = null, meshes = [], mode = 'title', paused = false;
-let setupMode = 'match', cup = loadCup(), cupMatch = false;
+let setupMode = 'match', cup = loadCup(), cupMatch = false, records = loadRecords();
 let replay = null, acc = 0, last = performance.now();
 const cam = { x: 0, z: 0, shake: 0 };
 const CAMS = [{ name: '近い', y: 15, z: 29, fov: 34 }, { name: '標準', y: 21, z: 39, fov: 33 }, { name: '遠い', y: 30, z: 53, fov: 32 }];
@@ -297,8 +298,10 @@ function onEvent(type, d) {
           // 大会の結果はすぐに保存する（結果画面で閉じても失われないように）
           const [a, b] = match.score();
           recordUser(cup, a, b, match.so ? match.so.score.slice() : null);
+          if (cup.stage === 'done' && !cup.counted) { cup.counted = true; addCup(records, cup); }
           saveCup(cup);
         }
+        recordMatch();
         setTimeout(() => showHalf(true), 2000);
       }
       break;
@@ -632,6 +635,66 @@ function frame(now) {
   renderer.render(scene, camera);
 }
 
+// ---------- 通算成績 ----------
+function recordMatch() {
+  if (!match || match.pr || match.o.autoplay) return;
+  const [A, B] = match.teams;
+  addMatch(records, {
+    my: A.data.id, opp: B.data.id, gf: A.stats.goals, ga: B.stats.goals, pk: match.so ? match.so.score.slice() : null, cup: cupMatch,
+    weather: match.o.weather || 'sunny', night: !!match.o.night,
+    scorers: match.events.filter(e => e.team === 0 && !e.name.endsWith('(OG)')).map(e => e.name),
+  });
+  saveRecords(records);
+}
+const pct = (a, b) => (b ? Math.round(a / b * 100) : 0);
+const gd = s => { const v = s.gf - s.ga; return `${v > 0 ? '+' : ''}${v}`; };
+const md = d => { const [, m, dd] = d.split('-'); return `${+m}/${+dd}`; };
+function renderRecords() {
+  const r = records, a = r.all;
+  $('#recSub').textContent = a.p ? '最後まで戦った試合と大会を記録しています（練習は含みません）' : '';
+  if (!a.p) {
+    $('#recBody').innerHTML = '<div class="empty">まだ記録がありません。<br>試合や大会の試合を最後まで戦うと、ここに勝敗や得点が記録されます。</div>';
+    $('#recClear').classList.add('hidden');
+    return;
+  }
+  $('#recClear').classList.remove('hidden');
+  const tile = (v, l, c = '') => `<div class="tile ${c}"><b>${v}</b><small>${l}</small></div>`;
+  let h = `<div class="tiles">${tile(a.p, '試合')}${tile(a.w, '勝ち', 'win')}${tile(a.d, '引き分け')}${tile(a.l, '負け', 'lose')}` +
+    `${tile(pct(a.w, a.p) + '%', '勝率')}${tile(a.gf, '得点')}${tile(a.ga, '失点')}</div>`;
+  const c = r.cups, run = r.run;
+  const now = run.win >= 2 ? `${run.win}連勝中` : run.unbeaten >= 2 ? `${run.unbeaten}試合負けなし` : '';
+  const facts = [
+    ['連勝・無敗', `最長${run.bestWin}連勝　最長${run.bestUnbeaten}試合負けなし${now ? `（いま${now}）` : ''}`],
+    ['大会', c.n ? `${c.n}回出場　優勝${c.won}回　準優勝${c.final}回　ベスト4 ${c.semi}回` : 'まだ最後まで戦った大会はありません'],
+    ['PK戦', a.pkw + a.pkl ? `${a.pkw}勝${a.pkl}敗` : 'なし'],
+    ['最大の勝ち', r.best ? `${r.best.gf}-${r.best.ga}　${esc(teamOf(r.best.my).short)} 対 ${esc(teamOf(r.best.opp).name)}（${md(r.best.date)}）` : 'まだありません'],
+  ];
+  const left = `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` +
+    `<table class="gtab"><caption>使ったチーム</caption><tr><th style="text-align:left">チーム</th><th>試</th><th>勝</th><th>分</th><th>敗</th><th>得失</th><th>優勝</th></tr>` +
+    Object.entries(r.team).sort((x, y) => y[1].p - x[1].p).map(([id, s]) => `<tr><td class="tn">${chipOf(id)}${esc(teamOf(id).name)}</td><td>${s.p}</td><td>${s.w}</td><td>${s.d}</td><td>${s.l}</td><td>${gd(s)}</td><td class="pt">${c.byTeam[id] || 0}</td></tr>`).join('') + '</table>' +
+    `<table class="gtab"><caption>相手別</caption><tr><th style="text-align:left">相手</th><th>試</th><th>勝</th><th>分</th><th>敗</th><th>得失</th></tr>` +
+    Object.entries(r.vs).sort((x, y) => y[1].p - x[1].p).map(([id, s]) => `<tr><td class="tn">${chipOf(id)}${esc(teamOf(id).name)}</td><td>${s.p}</td><td>${s.w}</td><td>${s.d}</td><td>${s.l}</td><td>${gd(s)}</td></tr>`).join('') + '</table>';
+  const sc = topScorers(r);
+  const wx = x => `${WEATHER_NAME[x.w] || '晴れ'}${x.n ? '・夜' : ''}`;
+  const right = `<table class="gtab"><caption>得点ランキング</caption>${sc.length ? sc.map((x, i) => `<tr><td>${i + 1}</td><td class="tn">${chipOf(x.team)}${esc(x.name)}</td><td style="color:var(--dim)">${esc(teamOf(x.team).short)}</td><td class="pt">${x.g}点</td></tr>`).join('') : '<tr><td>まだ得点がありません</td></tr>'}</table>` +
+    `<div class="sec">最近の試合</div><div class="recent">${r.recent.map(x => {
+      const res = x.gf > x.ga ? 'w' : x.gf < x.ga ? 'l' : 'd';
+      const pk = x.pk ? `（PK ${x.pk[0]}-${x.pk[1]}）` : '';
+      return `<span class="l">${md(x.date)}${x.cup ? '・大会' : ''}</span><span class="r ${res}">${{ w: '勝', d: '分', l: '敗' }[res]}</span>` +
+        `<span>${esc(teamOf(x.my).short)} 対 ${esc(teamOf(x.opp).name)}</span><span class="sc">${x.gf}-${x.ga}${pk}</span><span class="l">${wx(x)}</span>`;
+    }).join('')}</div>`;
+  h += `<div class="grid2"><div>${left}</div><div>${right}</div></div>`;
+  $('#recBody').innerHTML = h;
+}
+let recClearArmed = false;
+$('#toRecords').addEventListener('click', () => { sound.init(); sound.setEnabled(prefs.sound); sound.click(); recClearArmed = false; $('#recClear').textContent = '記録を消す'; renderRecords(); show('#records'); });
+$('#recBack').addEventListener('click', () => show('#title'));
+$('#recClear').addEventListener('click', () => {
+  // 誤って消さないよう、2回押したら消す
+  if (!recClearArmed) { recClearArmed = true; $('#recClear').textContent = 'もう一度押すと消えます'; return; }
+  recClearArmed = false; clearRecords(); records = emptyRecords(); $('#recClear').textContent = '記録を消す'; renderRecords();
+});
+
 // ---------- 作戦 ----------
 let tacTimer = 0, tacSig = '';
 function tacAvailable() { return mode === 'match' && match && !match.pr && !match.so && !replay && !paused && !match.o.autoplay; }
@@ -665,7 +728,7 @@ $('#tacBtn').addEventListener('pointerdown', e => {
 $('#tacPanel').addEventListener('pointerdown', e => { e.stopPropagation(); const b = e.target.closest('button'); if (b) chooseTac(b.dataset.k); });
 
 // ---------- 画面遷移 ----------
-const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime', '#cup', '#practice'];
+const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime', '#cup', '#practice', '#records'];
 function show(id) { for (const s of screens) $(s).classList.toggle('hidden', s !== id); }
 
 function startDemo() {
@@ -973,4 +1036,4 @@ applyQuality();
 $('#loading').remove();
 toTitle();
 requestAnimationFrame(t => { last = t; frame(t); });
-window.__game = { get match() { return match; }, get cup() { return cup; }, input, prefs, sound, env, ball: ballMesh };
+window.__game = { get match() { return match; }, get cup() { return cup; }, get records() { return records; }, input, prefs, sound, env, ball: ballMesh };
