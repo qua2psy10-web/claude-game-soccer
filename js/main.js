@@ -1,7 +1,7 @@
 // 画面遷移・描画ループ・カメラ・HUD・リプレイ
 import * as THREE from 'three';
 import { F, FORMATIONS, TEAMS, DIFFICULTY, pickKits } from './data.js';
-import { createRenderer, buildStadium, makeBall, makePlayerMesh, animatePlayer } from './world.js';
+import { createRenderer, buildStadium, makeBall, makePlayerMesh, animatePlayer, WEATHER_NAME } from './world.js';
 import { Match } from './match.js';
 import { Input } from './controls.js';
 import { Sound } from './audio.js';
@@ -14,7 +14,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 // ---------- 設定の保存 ----------
 const PREF_KEY = 'fieldstriker11.prefs';
-const prefs = Object.assign({ my: 'chk', cpu: 'wan', form: null, diff: 'normal', len: 5, cam: 1, sound: true, quality: 'high', speed: 0.8, voice: true, rec: {} },
+const prefs = Object.assign({ my: 'chk', cpu: 'wan', form: null, diff: 'normal', len: 5, cam: 1, sound: true, quality: 'high', speed: 0.8, voice: true, rec: {}, weather: 'sunny', time: 'day' },
   (() => { try { return JSON.parse(localStorage.getItem(PREF_KEY)) || {}; } catch { return {}; } })());
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { /* 保存できない環境 */ } };
 
@@ -23,7 +23,7 @@ const canvas = $('#gl');
 const renderer = createRenderer(canvas);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(34, 1, 0.5, 600);
-buildStadium(scene, renderer);
+const env = buildStadium(scene, renderer);
 const ballMesh = makeBall(); scene.add(ballMesh);
 
 const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.75, 32), new THREE.MeshBasicMaterial({ color: 0xffcf33, transparent: true, opacity: 0.9, depthWrite: false }));
@@ -42,6 +42,7 @@ function applyQuality() {
   const hi = prefs.quality === 'high';
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, hi ? 2 : 1.25));
   renderer.shadowMap.enabled = hi;
+  env.count = hi ? 1 : 0.5; env.makeParticles();
   scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
   resize();
 }
@@ -84,11 +85,24 @@ function buildMeshes(m) {
   }
 }
 
+// ---------- 天候と時間帯 ----------
+const WEATHERS = [['sunny', '晴れ'], ['rain', '雨'], ['snow', '雪'], ['auto', 'おまかせ']];
+const TIMES = [['day', 'デイ'], ['night', 'ナイター']];
+// おまかせは晴れが多め
+const randomWeather = () => { const r = Math.random(); return r < 0.5 ? 'sunny' : r < 0.78 ? 'rain' : 'snow'; };
+function resolveEnv() {
+  return { weather: prefs.weather === 'auto' ? randomWeather() : prefs.weather, night: prefs.time === 'night' };
+}
+function envName(w, night) { return `${WEATHER_NAME[w]}・${night ? 'ナイター' : 'デイ'}`; }
+
 function newMatch(opts) {
   const home = TEAMS.find(t => t.id === opts.my), away = TEAMS.find(t => t.id === opts.cpu);
   const kits = pickKits(home, away);
+  const weather = opts.weather || 'sunny', night = !!opts.night;
+  env.set(weather, night, ballMesh, prefs.quality !== 'high');
+  sound.setRain(weather === 'rain');
   match = new Match({ home, away, kits, homeForm: opts.form || home.formation, awayForm: away.formation, difficulty: opts.diff,
-    minutes: opts.len, autoplay: !!opts.autoplay, knockout: !!opts.knockout, practice: opts.practice || null, input, onEvent: onEvent });
+    minutes: opts.len, autoplay: !!opts.autoplay, knockout: !!opts.knockout, practice: opts.practice || null, weather, night, input, onEvent: onEvent });
   // ホームの選手の枠をフォーメーションに合わせる
   if (opts.form && opts.form !== home.formation) match.setFormation(match.teams[0], opts.form);
   buildMeshes(match);
@@ -567,6 +581,7 @@ function frame(now) {
     if (!replay) { syncFromMatch(dt); bx = match.ball.x; bz = match.ball.z; if (match.state === 'goal' && match.scorer) { bx = match.scorer.x; bz = match.scorer.z; special = 'goal'; } }
   }
   updateCamera(dt, bx, bz, special);
+  env.update(dt, cam.x);
 
   if (mode === 'match') {
     const a = match.active;
@@ -612,7 +627,8 @@ function startDemo() {
   const ids = TEAMS.map(t => t.id);
   const a = ids[Math.floor(Math.random() * ids.length)];
   let b; do { b = ids[Math.floor(Math.random() * ids.length)]; } while (b === a);
-  newMatch({ my: a, cpu: b, diff: 'normal', len: 3, autoplay: true });
+  // タイトル画面の裏の試合は、天候と時間帯を毎回変える
+  newMatch({ my: a, cpu: b, diff: 'normal', len: 3, autoplay: true, weather: randomWeather(), night: Math.random() < 0.45 });
 }
 
 function toTitle(screen = '#title') {
@@ -647,6 +663,15 @@ function renderSetup() {
   $('#diffSeg').innerHTML = Object.entries(DIFFICULTY).map(([k, v]) => `<button data-d="${k}" class="${k === prefs.diff ? 'sel' : ''}">${v.label}</button>`).join('');
   $('#lenSeg').innerHTML = [3, 5, 10].map(n => `<button data-l="${n}" class="${n === prefs.len ? 'sel' : ''}">${n}分</button>`).join('');
   $('#speedSeg').innerHTML = SPEEDS.map(([v, n]) => `<button data-s="${v}" class="${v === prefs.speed ? 'sel' : ''}">${n}</button>`).join('');
+  renderEnvSegs('#wxSeg', '#timeSeg');
+}
+function renderEnvSegs(w, t) {
+  $(w).innerHTML = WEATHERS.map(([k, n]) => `<button data-w="${k}" class="${k === prefs.weather ? 'sel' : ''}">${n}</button>`).join('');
+  $(t).innerHTML = TIMES.map(([k, n]) => `<button data-t="${k}" class="${k === prefs.time ? 'sel' : ''}">${n}</button>`).join('');
+}
+function bindEnvSegs(w, t, rerender) {
+  $(w).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.weather = b.dataset.w; sound.click(); savePrefs(); rerender(); });
+  $(t).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.time = b.dataset.t; sound.click(); savePrefs(); rerender(); });
 }
 $('#myTeams').addEventListener('click', e => { const b = e.target.closest('.team'); if (!b) return; prefs.my = b.dataset.id; prefs.form = null; if (prefs.cpu === prefs.my) prefs.cpu = TEAMS.find(t => t.id !== prefs.my).id; sound.click(); renderSetup(); });
 $('#cpuTeams').addEventListener('click', e => { const b = e.target.closest('.team'); if (!b) return; if (b.dataset.id === prefs.my) return; prefs.cpu = b.dataset.id; sound.click(); renderSetup(); });
@@ -654,6 +679,7 @@ $('#formSeg').addEventListener('click', e => { const b = e.target.closest('butto
 $('#diffSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.diff = b.dataset.d; sound.click(); renderSetup(); });
 $('#lenSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.len = +b.dataset.l; sound.click(); renderSetup(); });
 $('#speedSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.speed = +b.dataset.s; sound.click(); renderSetup(); });
+bindEnvSegs('#wxSeg', '#timeSeg', () => renderSetup());
 
 $('#toSetup').addEventListener('click', () => { sound.init(); sound.setEnabled(prefs.sound); sound.click(); setupMode = 'match'; renderSetup(); show('#setup'); });
 $('#toCup').addEventListener('click', () => {
@@ -682,6 +708,8 @@ $('#kickoff').addEventListener('click', () => {
 });
 let lastOpts = null;
 function startMatch(opts) {
+  // 「おまかせ」はここで天候を決める（やり直しのときは同じ天候のまま）
+  if (!opts.weather) Object.assign(opts, resolveEnv());
   lastOpts = opts;
   newMatch(opts);
   mode = 'match'; paused = false; applySpeed();
@@ -693,9 +721,11 @@ function startMatch(opts) {
   voice.stop();
   const intro = cupMatch ? ({ group: `大会、第${cup.round}節。`, semi: '準決勝です。', final: 'いよいよ決勝です。' }[cup.stage] || '') : '';
   const prIntro = { pk: 'PKの練習です', fk: 'フリーキックの練習です', pass: 'パス回しの練習です。何本つなげられるでしょうか' }[opts.practice];
-  voice.later(900, () => { if (mode === 'match') voice.say(prIntro || `${intro}${teamFull(match.teams[0])}対${teamFull(match.teams[1])}、まもなくキックオフです`, 2); });
+  const envLine = { 'sunny-day': '', 'sunny-night': 'ナイトゲームです。', 'rain-day': '雨が降っています。ボールがよく滑りそうです。', 'rain-night': '雨のナイトゲーム。ボールがよく滑りそうです。',
+    'snow-day': '雪が舞っています。ボールが止まりやすいピッチです。', 'snow-night': '雪の舞うナイトゲームです。' }[`${opts.weather}-${opts.night ? 'night' : 'day'}`] || '';
+  voice.later(900, () => { if (mode === 'match') voice.say(prIntro || `${intro}${envLine}${teamFull(match.teams[0])}対${teamFull(match.teams[1])}、まもなくキックオフです`, 2); });
   if (opts.practice) showComment({ pk: 'PK練習：蹴る番と守る番が交互に来ます', fk: 'FK練習：壁を越えてゴールの隅を狙おう', pass: 'パス回し：相手に取られずに何本つなげられるか' }[opts.practice]);
-  else showComment(cupMatch ? `${cupLine(cup)}　${match.teams[0].data.name} 対 ${match.teams[1].data.name}` : `${match.teams[0].data.name} 対 ${match.teams[1].data.name}、まもなくキックオフ`);
+  else showComment(`${cupMatch ? `${cupLine(cup)}　${match.teams[0].data.name} 対 ${match.teams[1].data.name}` : `${match.teams[0].data.name} 対 ${match.teams[1].data.name}、まもなくキックオフ`}（${envName(opts.weather, opts.night)}）`);
   try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); } catch { /* 全画面不可 */ }
 }
 
@@ -872,6 +902,7 @@ function saveRecord(k, v) {
 function renderPractice() {
   $('#prTeams').innerHTML = TEAMS.map(t => `<button class="team${prefs.my === t.id ? ' sel' : ''}" data-id="${t.id}">${teamIcon(t)}<span class="n">${t.short}</span></button>`).join('');
   $('#prDiff').innerHTML = Object.entries(DIFFICULTY).map(([k, v]) => `<button data-d="${k}" class="${k === prefs.diff ? 'sel' : ''}">${v.label}</button>`).join('');
+  renderEnvSegs('#prWx', '#prTime');
   const r = prefs.rec || {};
   $('#prRecPk').textContent = r.pk ? `これまでの最高：${r.pk}本成功` : '';
   $('#prRecFk').textContent = r.fk ? `これまでの最高：${r.fk}本連続成功` : '';
@@ -881,6 +912,7 @@ $('#toPractice').addEventListener('click', () => { sound.init(); sound.setEnable
 $('#prBack').addEventListener('click', () => { sound.click(); show('#title'); });
 $('#prTeams').addEventListener('click', e => { const b = e.target.closest('.team'); if (!b) return; prefs.my = b.dataset.id; prefs.form = null; if (prefs.cpu === prefs.my) prefs.cpu = TEAMS.find(t => t.id !== prefs.my).id; sound.click(); savePrefs(); renderPractice(); });
 $('#prDiff').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.diff = b.dataset.d; sound.click(); savePrefs(); renderPractice(); });
+bindEnvSegs('#prWx', '#prTime', () => renderPractice());
 $('#prCards').addEventListener('click', e => {
   const c = e.target.closest('.prcard'); if (!c) return;
   sound.init(); sound.setEnabled(prefs.sound);
@@ -894,4 +926,4 @@ applyQuality();
 $('#loading').remove();
 toTitle();
 requestAnimationFrame(t => { last = t; frame(t); });
-window.__game = { get match() { return match; }, get cup() { return cup; }, input, prefs, sound };
+window.__game = { get match() { return match; }, get cup() { return cup; }, input, prefs, sound, env, ball: ballMesh };

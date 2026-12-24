@@ -165,9 +165,20 @@ export function buildStadium(scene, renderer) {
   scene.add(sun);
   const fill = new THREE.DirectionalLight(0xcfe0ff, 0.7); fill.position.set(40, 50, -50); scene.add(fill);
 
+  // ナイター用：照明塔の方向からの光（昼は強さ0にしておく）
+  const towerLights = [];
+  for (const [x, z] of [[-70, -60], [70, -60], [-70, 60], [70, 60]]) {
+    const l = new THREE.DirectionalLight(0xf2f5ff, 0); l.position.set(x, 55, z); scene.add(l); towerLights.push(l);
+  }
+
   const { tex, w, h } = pitchTexture(renderer);
-  const pitch = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: tex }));
+  const dryMat = new THREE.MeshLambertMaterial({ map: tex });
+  // 雨の日は芝が濡れて光を照り返す
+  const wetMat = new THREE.MeshPhongMaterial({ map: tex, color: 0xa9b8a6, specular: 0x3a4a44, shininess: 38 });
+  const pitch = new THREE.Mesh(new THREE.PlaneGeometry(w, h), dryMat);
   pitch.rotation.x = -Math.PI / 2; pitch.receiveShadow = true; scene.add(pitch);
+  const snowCover = new THREE.Mesh(new THREE.PlaneGeometry(170, 120), new THREE.MeshLambertMaterial({ map: snowTexture(), transparent: true, depthWrite: false }));
+  snowCover.rotation.x = -Math.PI / 2; snowCover.position.y = 0.012; snowCover.receiveShadow = true; snowCover.visible = false; scene.add(snowCover);
   const surround = new THREE.Mesh(new THREE.PlaneGeometry(170, 120), new THREE.MeshLambertMaterial({ color: 0x2f6b2b }));
   surround.rotation.x = -Math.PI / 2; surround.position.y = -0.02; surround.receiveShadow = true; scene.add(surround);
 
@@ -188,6 +199,7 @@ export function buildStadium(scene, renderer) {
 
   // 観客席
   const crowd = crowdTexture(['#1c3f94', '#ffd23f', '#d7263d', '#ffffff']);
+  // standMat・concrete は夜に暗くする
   const standMat = new THREE.MeshLambertMaterial({ map: crowd });
   const concrete = new THREE.MeshLambertMaterial({ color: 0x3a4152 });
   const stand = (len, depth, rise) => {
@@ -211,6 +223,8 @@ export function buildStadium(scene, renderer) {
   // 照明塔
   const towerMat = new THREE.MeshLambertMaterial({ color: 0x555d70 });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xfffbe8 });
+  const glowMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xfff6dd, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const glows = [];
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const t = new THREE.Group();
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1, 46, 8), towerMat); pole.position.y = 23; t.add(pole);
@@ -218,6 +232,7 @@ export function buildStadium(scene, renderer) {
     t.position.set(sx * (F.HL + 22), 0, sz * (F.HW + 28));
     t.lookAt(0, 0, 0); t.rotation.x = 0;
     scene.add(t);
+    const gl = new THREE.Sprite(glowMat); gl.position.set(t.position.x, 47, t.position.z); gl.scale.setScalar(34); gl.visible = false; scene.add(gl); glows.push(gl);
   }
 
   // ベンチ
@@ -226,7 +241,157 @@ export function buildStadium(scene, renderer) {
     const b = new THREE.Mesh(new THREE.BoxGeometry(8, 2, 1.6), benchMat);
     b.position.set(sx * 12, 1, F.HW + 5.6); scene.add(b);
   }
-  return { sun };
+  return new Environment(scene, renderer, { hemi, sun, fill, towerLights, pitch, dryMat, wetMat, snowCover, lampMat, glows, standMat, concrete });
+}
+
+// ---------- 天候と時間帯 ----------
+export const WEATHER_NAME = { sunny: '晴れ', rain: '雨', snow: '雪' };
+
+function glowTexture() {
+  const t = canvasTex(128, 128, (g, w, h) => {
+    const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.12, 'rgba(255,250,230,0.85)');
+    gr.addColorStop(0.4, 'rgba(255,240,200,0.18)'); gr.addColorStop(1, 'rgba(255,240,200,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  });
+  return t;
+}
+
+function flakeTexture() {
+  return canvasTex(32, 32, (g, w, h) => {
+    const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  });
+}
+
+// 積もった雪：ピッチの外は真っ白、中は薄く積もり、選手がよく走る中央ほど薄い
+function snowTexture() {
+  return canvasTex(1024, 720, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const px = w / 170, X = x => (x + 85) * px, Y = z => (z + 60) * h / 120;
+    g.fillStyle = 'rgba(248,250,255,0.82)'; g.fillRect(0, 0, w, h);
+    g.clearRect(X(-F.HL), Y(-F.HW), F.L * px, F.W * h / 120);
+    const gr = g.createRadialGradient(X(0), Y(0), 10, X(0), Y(0), F.HL * px);
+    gr.addColorStop(0, 'rgba(248,250,255,0.30)'); gr.addColorStop(1, 'rgba(248,250,255,0.55)');
+    g.fillStyle = gr; g.fillRect(X(-F.HL), Y(-F.HW), F.L * px, F.W * h / 120);
+    for (let i = 0; i < 40000; i++) {
+      g.fillStyle = `rgba(255,255,255,${Math.random() * 0.3})`;
+      g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2.5, 1 + Math.random() * 2.5);
+    }
+  });
+}
+
+const SKY_V = 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }';
+const SKY_F = 'uniform vec3 top; uniform vec3 hor; varying vec3 vP; void main(){ float t = clamp(vP.y * 2.2, 0.0, 1.0); gl_FragColor = vec4(mix(hor, top, pow(t, 0.7)), 1.0); }';
+
+// 昼／ナイター × 晴れ／雨／雪 の見え方
+const LOOKS = {
+  'sunny-day':   { top: 0x2f6fc8, hor: 0xb7d3ee, fog: [0xb7d3ee, 160, 340], hemi: [0xbfd6ff, 0x2a4a22, 1.1], sun: [0xfff4e0, 2.6], fill: 0.7, tower: 0, exp: 1.05, lamp: 0xd8dde6 },
+  'rain-day':    { top: 0x4d5763, hor: 0x8a949e, fog: [0x7f8993, 70, 230], hemi: [0xc8d0dc, 0x2a3a28, 1.3], sun: [0xe6ecf5, 1.0], fill: 0.45, tower: 0.25, exp: 0.98, lamp: 0xfffbe8, glow: 0.35 },
+  'snow-day':    { top: 0x8c96a2, hor: 0xd2d8de, fog: [0xc6ccd3, 55, 210], hemi: [0xe6ecf5, 0x8a96a6, 1.35], sun: [0xf5f8ff, 1.2], fill: 0.55, tower: 0.2, exp: 1.0, lamp: 0xfffbe8, glow: 0.3 },
+  'sunny-night': { top: 0x02040c, hor: 0x0e1a34, fog: [0x060b18, 150, 320], hemi: [0x5a6a96, 0x10180a, 0.3], sun: [0xf2f5ff, 2.0], fill: 0.2, tower: 0.45, exp: 1.0, lamp: 0xffffff, glow: 1, stars: true },
+  'rain-night':  { top: 0x05070c, hor: 0x171e2a, fog: [0x0d131c, 60, 220], hemi: [0x6470a0, 0x10180a, 0.35], sun: [0xeef2ff, 1.8], fill: 0.2, tower: 0.42, exp: 1.0, lamp: 0xffffff, glow: 1 },
+  'snow-night':  { top: 0x0a0d14, hor: 0x232a36, fog: [0x1b212b, 50, 200], hemi: [0x8a96b0, 0x3a4250, 0.45], sun: [0xf2f5ff, 1.7], fill: 0.2, tower: 0.42, exp: 1.0, lamp: 0xffffff, glow: 1 },
+};
+
+class Environment {
+  constructor(scene, renderer, r) {
+    this.scene = scene; this.renderer = renderer; Object.assign(this, r);
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 16),
+      new THREE.ShaderMaterial({ uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() } }, vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthWrite: false, fog: false }));
+    this.sky.renderOrder = -1; scene.add(this.sky);
+    // 星
+    const sp = [];
+    for (let i = 0; i < 700; i++) {
+      const a = Math.random() * Math.PI * 2, y = 0.12 + Math.random() * 0.88, rr = Math.sqrt(1 - y * y);
+      sp.push(Math.cos(a) * rr * 400, y * 400, Math.sin(a) * rr * 400);
+    }
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+    this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.8, fog: false, depthWrite: false }));
+    scene.add(this.stars);
+    this.rain = null; this.snow = null; this.kind = 'sunny'; this.night = false; this.count = 1;
+    this.sunPos = this.sun.position.clone();
+  }
+
+  // ボールの色（雪の日はオレンジ）を変えるため、ボールのメッシュを受け取る
+  set(weather, night, ball, lowQuality) {
+    const L = LOOKS[`${weather}-${night ? 'night' : 'day'}`] || LOOKS['sunny-day'];
+    this.kind = weather; this.night = night;
+    const sc = this.scene;
+    sc.background = new THREE.Color(L.hor);
+    sc.fog.color.set(L.fog[0]); sc.fog.near = L.fog[1]; sc.fog.far = L.fog[2];
+    this.sky.material.uniforms.top.value.set(L.top); this.sky.material.uniforms.hor.value.set(L.hor);
+    this.hemi.color.set(L.hemi[0]); this.hemi.groundColor.set(L.hemi[1]); this.hemi.intensity = L.hemi[2];
+    this.sun.color.set(L.sun[0]); this.sun.intensity = L.sun[1];
+    // ナイターは真上に近い照明から光が来るので影が短い
+    if (night) this.sun.position.set(8, 95, 22); else this.sun.position.copy(this.sunPos);
+    this.fill.intensity = L.fill;
+    for (const l of this.towerLights) l.intensity = L.tower;
+    this.renderer.toneMappingExposure = L.exp;
+    this.lampMat.color.set(L.lamp);
+    // ナイターは照明がピッチに向いているので、観客席は暗く沈む
+    this.standMat.color.set(night ? 0x5c6476 : 0xffffff); this.concrete.color.set(night ? 0x232836 : 0x3a4152);
+    for (const g of this.glows) { g.visible = !!L.glow; g.material.opacity = L.glow || 0; }
+    this.stars.visible = !!L.stars;
+    this.pitch.material = weather === 'rain' ? this.wetMat : this.dryMat;
+    this.snowCover.visible = weather === 'snow';
+    if (ball) ball.material.color.set(weather === 'snow' ? 0xff9a3c : 0xffffff);
+    this.count = lowQuality ? 0.5 : 1;
+    this.makeParticles();
+  }
+
+  makeParticles() {
+    for (const k of ['rain', 'snow']) if (this[k]) { this.scene.remove(this[k].obj); this[k].obj.geometry.dispose(); this[k] = null; }
+    if (this.kind === 'rain') {
+      const n = Math.round(1800 * this.count);
+      const pos = new Float32Array(n * 6), d = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { d[i * 3] = (Math.random() - 0.5) * 130; d[i * 3 + 1] = Math.random() * 34; d[i * 3 + 2] = -48 + Math.random() * 92; }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const m = new THREE.LineBasicMaterial({ color: this.night ? 0xdfe8ff : 0xc4ccd8, transparent: true, opacity: this.night ? 0.55 : 0.4, depthWrite: false });
+      const obj = new THREE.LineSegments(g, m); obj.frustumCulled = false; this.scene.add(obj);
+      this.rain = { obj, pos, d, n };
+    } else if (this.kind === 'snow') {
+      const n = Math.round(1500 * this.count);
+      const pos = new Float32Array(n * 3), d = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) { d[i * 4] = (Math.random() - 0.5) * 130; d[i * 4 + 1] = Math.random() * 30; d[i * 4 + 2] = -48 + Math.random() * 92; d[i * 4 + 3] = Math.random() * 6.28; }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const m = new THREE.PointsMaterial({ map: flakeTexture(), color: 0xffffff, size: 0.6, transparent: true, opacity: 1, depthWrite: false, fog: false });
+      const obj = new THREE.Points(g, m); obj.frustumCulled = false; this.scene.add(obj);
+      this.snow = { obj, pos, d, n, t: 0 };
+    }
+  }
+
+  // 雨粒や雪は、カメラが見ている辺りにだけ降らせる
+  update(dt, cx) {
+    const wrapX = x => { const r = x - cx; return r > 65 ? x - 130 : r < -65 ? x + 130 : x; };
+    if (this.rain) {
+      const { pos, d, n } = this.rain;
+      for (let i = 0; i < n; i++) {
+        const j = i * 3;
+        d[j + 1] -= 24 * dt; d[j] += 2.5 * dt;
+        if (d[j + 1] < 0) { d[j + 1] += 34; d[j] = cx + (Math.random() - 0.5) * 130; }
+        d[j] = wrapX(d[j]);
+        const k = i * 6;
+        pos[k] = d[j]; pos[k + 1] = d[j + 1]; pos[k + 2] = d[j + 2];
+        pos[k + 3] = d[j] - 0.1; pos[k + 4] = d[j + 1] + 0.95; pos[k + 5] = d[j + 2];
+      }
+      this.rain.obj.geometry.attributes.position.needsUpdate = true;
+    }
+    if (this.snow) {
+      const s = this.snow; s.t += dt;
+      const { pos, d, n } = s;
+      for (let i = 0; i < n; i++) {
+        const j = i * 4;
+        d[j + 1] -= 1.5 * dt;
+        if (d[j + 1] < 0) { d[j + 1] += 30; d[j] = cx + (Math.random() - 0.5) * 130; }
+        d[j] = wrapX(d[j] + 0.6 * dt);
+        const k = i * 3, ph = d[j + 3] + s.t * 0.9;
+        pos[k] = d[j] + Math.sin(ph) * 0.6; pos[k + 1] = d[j + 1]; pos[k + 2] = d[j + 2] + Math.cos(ph * 0.8) * 0.5;
+      }
+      s.obj.geometry.attributes.position.needsUpdate = true;
+    }
+  }
 }
 
 // ---------- ボール ----------
