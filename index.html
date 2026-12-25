@@ -84,6 +84,9 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 @keyframes blink{50%{opacity:.2}}
 #skip{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));pointer-events:auto;padding:10px 18px;border-radius:22px;
   background:rgba(6,12,24,.8);border:1px solid rgba(255,255,255,.4);font-weight:700}
+#reelClose{position:absolute;right:calc(max(14px,env(safe-area-inset-right)) + 120px);bottom:max(14px,env(safe-area-inset-bottom));pointer-events:auto;padding:10px 16px;border-radius:22px;
+  background:rgba(6,12,24,.8);border:1px solid rgba(255,255,255,.25);font-weight:700;color:var(--dim)}
+body.reel #sb,body.reel #pkbar{visibility:hidden}
 #fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .3s}
 #fade.on{opacity:1}
 
@@ -258,6 +261,7 @@ h1,h2,h3{margin:0;line-height:1.05}
   </div>
   <div id="replayTag" class="hidden">REPLAY</div>
   <button id="skip" class="hidden">スキップ ▶</button>
+  <button id="reelClose" class="hidden">名場面を閉じる</button>
 </div>
 
 <div id="controls" class="hidden">
@@ -420,6 +424,7 @@ h1,h2,h3{margin:0;line-height:1.05}
     <table class="stats" id="htStats"></table>
     <div class="foot">
       <button class="ghost" id="htSubs">選手交代</button>
+      <button class="ghost hidden" id="htReel">名場面</button>
       <button class="cta" id="htGo">後半開始</button>
     </div>
   </div>

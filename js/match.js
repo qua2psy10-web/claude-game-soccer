@@ -1329,6 +1329,7 @@ export class Match {
     this.scorer = scorer; this.concede = t.opp;
     this.events.push({ min: this.minuteText(), team: t.side, name: own ? `${last ? last.name : ''}(OG)` : scorer.name });
     scorer.tx = clamp(scorer.x * 0.9, -F.HL + 4, F.HL - 4); scorer.tz = Math.sign(scorer.z || 1) * (F.HW - 3);
+    this.goalRec = this.rec.total;   // リプレイの起点（ゴールの瞬間のコマ）
     this.goTo('goal');
     this.ev('goal', { team: t, scorer, own, last });
     this.comment(own ? `オウンゴール！` : pick([`ゴール！！　${scorer.name}！`, `決めた！　${scorer.name}のゴール！`, `ネットを揺らした！　${scorer.name}！`]), true);
@@ -1801,7 +1802,7 @@ class Recorder {
     this.players = players;
     this.N = 360; this.stride = 3 + players.length * 8;
     this.buf = new Float32Array(this.N * this.stride);
-    this.head = 0; this.count = 0; this.acc = 0;
+    this.head = 0; this.count = 0; this.acc = 0; this.total = 0;
   }
   capture(m, dt) {
     this.acc += dt;
@@ -1815,7 +1816,7 @@ class Recorder {
       B[k + 5] = p.poseT; B[k + 6] = p.speed || 0; B[k + 7] = p.onPitch ? 1 : 0;
       k += 8;
     }
-    this.head = (this.head + 1) % this.N; this.count = Math.min(this.N, this.count + 1);
+    this.head = (this.head + 1) % this.N; this.count = Math.min(this.N, this.count + 1); this.total++;
   }
   // back: 何フレーム前か
   frame(back) {
