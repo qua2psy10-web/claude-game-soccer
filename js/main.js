@@ -74,6 +74,7 @@ sound.enabled = prefs.sound;
 let match = null, meshes = [], mode = 'title', paused = false;
 let setupMode = 'match', cup = loadCup(), cupMatch = false, records = loadRecords();
 let replay = null, acc = 0, last = performance.now();
+let clips = [];   // この試合のゴールシーン（名場面集で使う）
 const cam = { x: 0, z: 0, shake: 0 };
 const CAMS = [{ name: '近い', y: 15, z: 29, fov: 34 }, { name: '標準', y: 21, z: 39, fov: 33 }, { name: '遠い', y: 30, z: 53, fov: 32 }];
 
@@ -108,7 +109,7 @@ function newMatch(opts) {
   if (opts.form && opts.form !== home.formation) match.setFormation(match.teams[0], opts.form);
   buildMeshes(match);
   applySpeed();
-  replay = null; acc = 0;
+  replay = null; acc = 0; clips = [];
   cam.x = 0; cam.z = 0;
 }
 
@@ -341,24 +342,91 @@ function onEvent(type, d) {
 }
 
 // ---------- リプレイ ----------
-function startReplay() {
+// ゴールの4秒前から1秒後まで（ゴールの瞬間から何コマたったかで測る）
+function goalWindow() {
   const rec = match.rec;
-  const sinceGoal = Math.round(match.stateT * 30);
-  const start = Math.min(rec.count - 1, sinceGoal + 120);
-  const end = Math.max(0, sinceGoal - 25);
+  const sinceGoal = match.goalRec != null ? rec.total - match.goalRec : Math.round(match.stateT * 30);
+  return { sinceGoal, start: Math.min(rec.count - 1, sinceGoal + 120), end: Math.max(0, sinceGoal - 30) };
+}
+function startReplay() {
+  const { start, end } = goalWindow();
   replay = { cur: start, end, speed: 0.55, view: Math.random() < 0.5 ? 0 : 1 };
   if (mode !== 'match') { replay = null; match.afterReplay(); return; }
+  saveClip();
   $('#replayTag').classList.remove('hidden'); $('#skip').classList.remove('hidden');
   $('#controls').classList.add('hidden'); $('#mini').classList.add('hidden'); $('#tag').classList.add('hidden');
   input.reset();
 }
 function endReplay() {
+  if (replay && replay.reel) { nextClip(); return; }
   replay = null;
   $('#replayTag').classList.add('hidden'); $('#skip').classList.add('hidden');
   $('#controls').classList.remove('hidden'); $('#mini').classList.remove('hidden');
   match.afterReplay();
 }
 $('#skip').addEventListener('pointerdown', e => { e.stopPropagation(); if (replay) endReplay(); });
+
+// ---------- 名場面集 ----------
+// ゴールが決まるたびに、その場面のコマを写し取っておく（試合中だけ。保存はしない）
+function saveClip() {
+  if (!match || match.pr || match.o.autoplay) return;
+  const rec = match.rec, { sinceGoal, start, end } = goalWindow();
+  const n = start - end + 1, st = rec.stride, buf = new Float32Array(n * st);
+  for (let i = 0; i < n; i++) { const o = rec.frame(start - i); buf.set(rec.buf.subarray(o, o + st), i * st); }
+  const ev = match.events[match.events.length - 1] || { min: match.minuteText(), team: 0, name: '' };
+  clips.push({ buf, n, stride: st, goalAt: start - sinceGoal, min: ev.min, team: ev.team, name: ev.name, score: match.score(), half: match.half });
+}
+let reel = null;
+function startReel() {
+  if (!clips.length) return;
+  reel = { i: -1, back: $('#halftime').dataset.final ? 'final' : 'half' };
+  show(null);
+  document.body.classList.add('reel');
+  $('#replayTag').classList.remove('hidden'); $('#mini').classList.add('hidden'); $('#tag').classList.add('hidden');
+  $('#reelClose').classList.remove('hidden'); $('#skip').classList.remove('hidden');
+  voice.stop();
+  voice.say(reel.back === 'final' ? 'この試合の名場面です' : '前半の名場面です', 2);
+  nextClip();
+}
+function nextClip() {
+  reel.i++;
+  if (reel.i >= clips.length) { endReel(); return; }
+  const c = clips[reel.i], [A, B] = match.teams;
+  replay = { reel: true, clip: c, cur: 0, end: c.n - 1, speed: 0.7, view: reel.i % 2, cheered: false };
+  $('#replayTag').textContent = `名場面 ${reel.i + 1}/${clips.length}`;
+  $('#skip').textContent = reel.i + 1 < clips.length ? '次へ ▶' : '終わる ▶';
+  const og = c.name.endsWith('(OG)');
+  showBanner(`${c.min}'　${og ? 'オウンゴール' : c.name}`, `${A.data.short} ${c.score[0]} - ${c.score[1]} ${B.data.short}`, 'small', 2600);
+  const mins = c.min.includes('+') ? `${c.min.split('+')[0]}分過ぎ` : `${c.min}分`;
+  const who = og ? 'オウンゴール' : `${rd(c.name)}のゴール`;
+  voice.later(reel.i === 0 ? 1600 : 200, () => { if (reel) voice.say(`${mins}、${who}`, 2); });
+}
+function endReel(back = true) {
+  replay = null; reel = null;
+  document.body.classList.remove('reel');
+  $('#replayTag').textContent = 'REPLAY'; $('#replayTag').classList.add('hidden');
+  $('#skip').textContent = 'スキップ ▶'; $('#skip').classList.add('hidden'); $('#reelClose').classList.add('hidden');
+  $('#mini').classList.remove('hidden');
+  voice.stop();
+  if (back) show('#halftime');
+}
+$('#reelClose').addEventListener('pointerdown', e => { e.stopPropagation(); if (reel) endReel(); });
+$('#htReel').addEventListener('click', () => { sound.click(); startReel(); });
+function syncFromClip(c, i) {
+  const B = c.buf, o = i * c.stride;
+  let k = o + 3;
+  for (const m of meshes) {
+    m.root.visible = B[k + 7] > 0.5;
+    if (m.root.visible) {
+      m.root.position.set(B[k], 0, B[k + 1]);
+      m.root.rotation.y = Math.PI / 2 - B[k + 2];
+      animatePlayer(m, B[k + 3], B[k + 6], B[k + 4], B[k + 5]);
+    }
+    k += 8;
+  }
+  setBall(B[o], B[o + 1], B[o + 2], 0);
+  return { x: B[o], y: B[o + 1], z: B[o + 2] };
+}
 
 // ---------- HUD ----------
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -571,7 +639,15 @@ function frame(now) {
   if (!match) { renderer.render(scene, camera); return; }
   let bx = match.ball.x, bz = match.ball.z, special = null;
 
-  if (replay) {
+  if (replay && replay.reel) {
+    replay.cur += dt * 30 * replay.speed;
+    if (replay.cur >= replay.end) nextClip();
+    if (replay) {
+      const c = replay.clip, b = syncFromClip(c, Math.min(c.n - 1, Math.floor(replay.cur)));
+      if (!replay.cheered && replay.cur >= c.goalAt) { replay.cheered = true; sound.cheer(); }
+      bx = b.x; bz = b.z; special = 'replay';
+    }
+  } else if (replay) {
     replay.cur -= dt * 30 * replay.speed;
     if (replay.cur <= replay.end) { endReplay(); }
     else { const b = syncFromFrame(Math.round(replay.cur)); bx = b.x; bz = b.z; special = 'replay'; }
@@ -740,6 +816,7 @@ function startDemo() {
 }
 
 function toTitle(screen = '#title') {
+  if (reel) endReel(false);
   mode = 'title'; paused = false; cupMatch = false;
   voice.stop();
   $('#hud').classList.add('hidden'); $('#controls').classList.add('hidden'); $('#fade').classList.remove('on');
@@ -923,6 +1000,8 @@ function showHalf(final) {
   $('#htSubs').textContent = final ? 'タイトルへ' : '選手交代';
   $('#htGo').textContent = final ? (cupMatch ? '大会の画面へ' : 'もう一度') : '後半開始';
   $('#halftime').dataset.final = final ? '1' : '';
+  $('#htReel').classList.toggle('hidden', !clips.length);
+  $('#htReel').textContent = `名場面（${clips.length}）`;
   if (final) {
     const so = match.so;
     const diff = a.stats.goals - b.stats.goals || (so ? so.score[0] - so.score[1] : 0);
