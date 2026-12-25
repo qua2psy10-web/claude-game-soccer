@@ -21,7 +21,7 @@ export class Player {
     this.x = 0; this.z = 0; this.vx = 0; this.vz = 0; this.wx = 0; this.wz = 0; this.face = 0;
     this.phase = rnd() * 6; this.pose = 0; this.poseT = 0;
     this.stamina = 1; this.yellow = 0; this.off = false; this.onPitch = false; this.slot = -1;
-    this.busy = 0; this.cool = 0; this.decT = 0; this.dribDir = 0; this.sprint = false;
+    this.busy = 0; this.cool = 0; this.decT = 0; this.dribDir = 0; this.sprint = false; this.cutT = 0; this.cutCool = 0;
     this.slideT = 0; this.slideHit = false; this.hands = false; this.holdT = 0;
     this.diveT = 0; this.runT = 0; this.tx = 0; this.tz = 0; this.queued = null; this.wall = false;
     this.goals = 0;
@@ -126,7 +126,7 @@ export class Match {
   maxSpeed(p, sprint) {
     const top = 5.5 + p.stat('spd') * 2.9;
     const f = 0.7 + 0.3 * p.stamina;
-    return (sprint ? top : top * 0.68) * f * this.spdMul * (this.ball.owner === p ? 0.88 : 1);
+    return (sprint ? top : top * 0.68) * f * this.spdMul * (this.ball.owner === p ? 0.88 : 1) * (p.cutT > 0 ? 1.15 : 1);
   }
   gk(t) { return t.players.find(p => p.isGK); }
   minuteText() {
@@ -327,8 +327,23 @@ export class Match {
 
     if (b.owner === p) {
       p.queued = null;
+      // 切り返し：ドリブル中にスティックを素早く逆へ倒す
+      if (mag > 0.6 && !p.hands) {
+        const cx = jx / mag, cz = jz / mag, f = this.flick;
+        const live = f && this.time - f.t < 0.25;
+        const dot = live ? cx * f.x + cz * f.z : 1;
+        if (live && f.hold > 0.15 && dot < -0.35 && p.cutCool <= 0 && p.speed > 1.2) {
+          this.cut(p, cx, cz);
+          this.flick = { x: cx, z: cz, t: this.time, hold: 0 };
+        } else if (live && dot > 0.7) {
+          f.hold += dt; f.t = this.time;
+          const k = Math.min(1, dt * 4), nx = f.x + (cx - f.x) * k, nz = f.z + (cz - f.z) * k, nm = hyp(nx, nz) || 1;
+          f.x = nx / nm; f.z = nz / nm;
+        } else this.flick = { x: cx, z: cz, t: this.time, hold: 0 };
+      }
       if (B.b1.pressed) this.doPass(p, 'ground', dirx, dirz, mag > 0.25);
       else if (B.b3.pressed) this.doPass(p, 'through', dirx, dirz, mag > 0.25);
+      else if (B.b4.pressed && this.loopZone(p)) this.loopShot(p, mag > 0.25 ? jz : null);
       else if (B.b4.pressed) this.doPass(p, 'lob', dirx, dirz, mag > 0.25);
       else if (B.b2.released && this.shotCharging) {
         this.shotCharging = false;
@@ -338,7 +353,7 @@ export class Match {
       if (B.b2.pressed) this.shotCharging = true;
       return;
     }
-    this.shotCharging = false;
+    this.shotCharging = false; this.flick = null;
     const ourBall = b.owner && b.owner.team === p.team;
     const incoming = this.pass && this.pass.to === p && !b.owner;
     if (incoming || (ourBall === false && !b.owner && hyp(b.x - p.x, b.z - p.z) < 4)) {
@@ -531,6 +546,13 @@ export class Match {
     if (p.decT <= 0 || (nd < 1.4 && p.decT > 0.2 && rnd() < dt * 3)) {
       if (this.decide(p, nd)) return;
     }
+    // 目の前に相手が来たら、ときどき切り返してかわす
+    if (near && !near.isGK && nd < 2.4 && (near.x - p.x) * d > 0.3 && p.cutCool <= 0 && p.speed > 2 && rnd() < dt * 0.35 * (0.4 + p.stat('dri'))) {
+      const side = Math.sign(p.z - near.z) || (rnd() < 0.5 ? -1 : 1);
+      const nx = -d * 0.45, nz = side, nm = hyp(nx, nz);
+      this.cut(p, nx / nm, nz / nm);
+      return;
+    }
     // ドリブル：ゴール方向へ、相手を避けつつ
     const dGoal = hyp(gx - p.x, p.z);
     let hx = d, hz = 0;
@@ -611,7 +633,12 @@ export class Match {
     opts.push({ k: 'dribble', s: ds });
     let best = null, bs = -1e9;
     for (const o of opts) { const s = o.s + rnd() * 0.3 * err; if (s > bs) { bs = s; best = o; } }
-    if (best.k === 'shoot') { this.shoot(p, clamp(0.55 + rnd() * 0.35 + (dGoal > 20 ? 0.1 : 0), 0.4, 0.95), null); return true; }
+    if (best.k === 'shoot') {
+      // GKが前に出ていればループシュートも選ぶ
+      const gk = this.gk(t.opp), out = gk ? (gk.x - gx) * -d : 0;
+      if (out > 4.5 && dGoal > 9 && dGoal < 26 && rnd() < 0.3 + p.stat('sht') * 0.3) { this.loopShot(p, null); return true; }
+      this.shoot(p, clamp(0.55 + rnd() * 0.35 + (dGoal > 20 ? 0.1 : 0), 0.4, 0.95), null); return true;
+    }
     if (best.k === 'dribble') {
       p.decT = 0.35 + rnd() * 0.55; p.dribDir = (rnd() - 0.5) * 0.6; return false;
     }
@@ -639,6 +666,16 @@ export class Match {
       const react = (t.human ? 0.17 : this.diff.react * (1.25 - p.stat('gk'))) + (k.set === 'freekick' ? 0.45 : 0);
       if (this.time - k.t > react) {
         const tt = (p.x - b.x) / b.vx;
+        if (k.loop && tt > 0 && tt < 3) {
+          // 頭上を越えるボールは、後ろへ下がりながら追う
+          const yc = b.y + b.vy * tt - 0.5 * G * tt * tt;
+          if (yc > 2.5) {
+            const tl = (gx - b.x) / b.vx;
+            const zl = b.z + b.vz * Math.max(0, tl);
+            this.steer(p, gx + d * 0.4, clamp(zl, -F.goalHW, F.goalHW), false, 0.6);
+            return;
+          }
+        }
         if (tt > 0 && tt < 2) {
           const zc = b.z + b.vz * tt, yc = b.y + b.vy * tt - 0.5 * G * tt * tt;
           const dz = zc - p.z;
@@ -871,6 +908,74 @@ export class Match {
     this.comment(pick([`${p.name}、シュート！`, `${p.name}が狙った！`, `打った、${p.name}！`]), true);
   }
 
+  // ---------------- 切り返し ----------------
+  cut(p, nx, nz) {
+    const b = this.ball;
+    const ox = Math.cos(p.face), oz = Math.sin(p.face);
+    p.face = Math.atan2(nz, nx);
+    const v = 3.4;
+    p.vx = nx * v; p.vz = nz * v;
+    p.cutT = 0.5; p.cutCool = 1.0;
+    b.x = p.x + nx * 0.55; b.z = p.z + nz * 0.55;
+    // 近くで向かってきていた相手は逆を取られて一瞬止まる
+    let fooled = null;
+    for (const q of p.team.opp.players) {
+      if (q.isGK || !q.onPitch || q.slideT > 0) continue;
+      const dx = q.x - p.x, dz = q.z - p.z, dd = hyp(dx, dz);
+      if (dd > 3.6 || dd < 0.01) continue;
+      if ((dx * ox + dz * oz) / dd < -0.3) continue;
+      const t = clamp(0.32 + (p.stat('dri') - q.stat('tkl')) * 0.8, 0.18, 0.6);
+      if (q.busy < t) { q.busy = t; q.vx *= 0.4; q.vz *= 0.4; }
+      if (!fooled || dd < hyp(fooled.x - p.x, fooled.z - p.z)) fooled = q;
+    }
+    this.ev('cut', { p, fooled });
+    if (p.team.human || fooled) this.comment(fooled ? `${p.name}、切り返して${fooled.name}をかわした！` : `${p.name}、切り返し`);
+  }
+
+  // ループシュートが打てる位置（相手ゴールの正面）
+  loopZone(p) {
+    const gx = this.goalX(p.team), dGoal = hyp(gx - p.x, p.z);
+    return dGoal < 30 && dGoal > 5 && Math.abs(p.z) < 18;
+  }
+
+  // ---------------- ループシュート ----------------
+  // 前に出たGKの頭上を越え、ゴールライン上でバーの下に落ちる弧を描く
+  loopShot(p, aimZ) {
+    const t = p.team, b = this.ball, gx = t.dir * F.HL;
+    const gk = this.gk(t.opp);
+    const sht = p.stat('sht'), fat = 1.3 - 0.3 * p.stamina;
+    let tz;
+    if (aimZ !== null && aimZ !== undefined && Math.abs(aimZ) > 0.2) tz = clamp(aimZ, -1, 1) * (F.goalHW - 0.9);
+    else tz = (gk ? (gk.z > b.z * 0.3 ? -1 : 1) : (rnd() < 0.5 ? -1 : 1)) * (0.6 + rnd() * 1.6);
+    const D0 = hyp(gx - b.x, tz - b.z);
+    // 浮かせる強さの加減が難しいので、ふつうのシュートよりぶれやすい
+    const err = (1.45 - sht) * t.err * fat;
+    tz += gauss() * (0.8 + D0 * 0.08) * err;
+    const hL = 1.75 + gauss() * (0.7 + D0 * 0.04) * err;
+    const dx = gx - b.x, dz = tz - b.z, D = hyp(dx, dz);
+    // GKがボールの通り道のどこにいるか
+    let g = D * 0.5;
+    if (gk) g = clamp(((gk.x - b.x) * dx + (gk.z - b.z) * dz) / D, 0.6, D - 0.4);
+    const y0 = b.y, hT = hL - y0, need = 2.95 + gauss() * 0.9 * err - y0;
+    const Bmin = G / (2 * 15 * 15), Bmax = G / (2 * 6 * 6);
+    let Bq = G / (2 * 11 * 11);   // GKがゴール前にいるときは、ふつうの浮き球（GKに取られやすい）
+    if (D - g > 3) {
+      // GKは後ろへ下がりながら追うので、その分だけ先まで高さを保つ
+      g = Math.min(D - 1.2, g + (D - g) * 0.5 + 0.5);
+      const Bneed = (need - hT * g / D) / (g * (D - g));
+      Bq = clamp(Math.max(Bneed, Bmin), Bmin, Bmax);
+    }
+    const hs = Math.sqrt(G / (2 * Bq));
+    const A = (hT + Bq * D * D) / D;
+    const vy = A * hs, h2 = hs * 1.012;
+    t.stats.shots++;
+    if (Math.abs(tz) < F.goalHW && hL < F.goalH) t.stats.onTarget++;
+    this.kick(p, dx / D * h2, vy, dz / D * h2, 0, 'shot', null);
+    this.ball.kick.loop = true;
+    this.ev('loop', { p });
+    this.comment(pick([`${p.name}、ループシュート！`, `${p.name}、浮かせた！`, `GKの頭上を狙う、${p.name}！`]), true);
+  }
+
   header(p) {
     const t = p.team, b = this.ball, d = t.dir, gx = d * F.HL;
     const dGoal = hyp(gx - b.x, b.z);
@@ -1026,7 +1131,7 @@ export class Match {
   // ---------------- 物理 ----------------
   movePlayers(dt) {
     for (const t of this.teams) for (const p of t.players) {
-      p.cool -= dt; p.busy -= dt; p.poseT += dt; p.diveT -= dt;
+      p.cool -= dt; p.busy -= dt; p.poseT += dt; p.diveT -= dt; p.cutT -= dt; p.cutCool -= dt;
       if (p.slideT > 0) this.slideUpdate(p, dt);
       if (p.pose === 2 && p.slideT <= 0 && p.busy <= 0) p.pose = 0;
       if ((p.pose === 1 && p.poseT > 0.35) || (p.pose === 9 && p.poseT > 0.45) || (p.pose === 7 && p.poseT > 0.55) || (p.pose === 6 && p.poseT > 0.5)) p.pose = 0;
@@ -1169,7 +1274,11 @@ export class Match {
       const dh = hyp(b.x - p.x, b.z - p.z);
       const gkHands = p.isGK && this.inOwnBox(p) && this.inOwnBox(p, b.x, b.z);
       let reach = 0.75, top = p.wall ? 2.0 : 2.25;
-      if (gkHands) { reach = p.diveT > 0 ? 1.25 : 1.0; top = 2.6; }
+      if (gkHands) {
+        reach = p.diveT > 0 ? 1.25 : 1.0; top = 2.6;
+        // 頭上を越えたループシュートは、振り向きながらなので届きにくい
+        if (b.kick && b.kick.loop && (b.x - p.x) * b.vx > 0) { reach = 0.85; top = 1.9; }
+      }
       if (dh < reach && b.y < top) {
         const sc = dh + (b.y > 1 ? 0.2 : 0) + rnd() * 0.15;
         if (sc < bd) { bd = sc; best = p; }
@@ -1246,6 +1355,7 @@ export class Match {
       const m = hyp(inp.x, inp.y);
       const dx = m > 0.25 ? inp.x / m : t.dir, dz = m > 0.25 ? inp.y / m : 0;
       if (q.k === 'shot') this.shoot(p, 0.7, m > 0.25 ? inp.y : null);
+      else if (q.k === 'lob' && this.loopZone(p)) this.loopShot(p, m > 0.25 ? inp.y : null);
       else this.doPass(p, q.k, dx, dz, m > 0.25);
     }
   }
@@ -1357,7 +1467,7 @@ export class Match {
     b.owner = null; b.vx = b.vy = b.vz = 0; b.spin = 0; b.inNet = 0; b.kick = null;
     this.pass = null; this.offSet = null; this.shotCharging = false;
     for (const p of this.all) {
-      p.pose = 0; p.poseT = 0; p.busy = 0; p.slideT = 0; p.diveT = 0; p.hands = false; p.cool = 0;
+      p.pose = 0; p.poseT = 0; p.busy = 0; p.slideT = 0; p.cutT = 0; p.cutCool = 0; p.diveT = 0; p.hands = false; p.cool = 0;
       p.vx = p.vz = p.wx = p.wz = 0; p.queued = null; p.wall = false; p.runT = -3;
     }
     let spot = { x: pd.x ?? 0, z: pd.z ?? 0 };

@@ -173,6 +173,8 @@ function commentate(type, d) {
       else voice.say(pick([`${nm(d.p)}、ナイスセーブ！`, `止めた！ キーパー${nm(d.p)}！`, `${nm(d.p)}、はじき出した！`]), 3, { rate: 1.2 });
       break;
     case 'post': voice.say(d.bar ? 'クロスバー！' : 'ポスト！', 3, { rate: 1.2 }); break;
+    case 'loop': voice.say(pick([`${nm(d.p)}、ループシュート！`, `浮かせた、${nm(d.p)}！`]), 2.5, { rate: 1.25 }); break;
+    case 'cut': if (d.fooled) voice.say(pick([`${nm(d.p)}、切り返した！`, `うまい、${nm(d.p)}！`, `${nm(d.fooled)}をかわした！`]), 1.2, { rate: 1.2 }); break;
     case 'ooh': if (!match.so) voice.say(pick(['惜しい！', 'わずかに外れました', '枠をとらえられません', 'あー、惜しい！']), 2); break;
     case 'foul':
       if (d.type === 'penalty') voice.say('ファウル！ PKです！', 4, { rate: 1.2 });
@@ -261,6 +263,7 @@ function onEvent(type, d) {
       break;
     case 'whistle': if (!demo) sound.whistle(d.kind); break;
     case 'post': sound.post(); cam.shake = 0.3; break;
+    case 'cut': if (!demo) sound.kick(0.15); break;
     case 'net': sound.net(); break;
     case 'ooh': if (!demo) sound.ooh(); break;
     case 'save': if (!demo) { sound.ooh(); if (d.p.team.human) sound.applause(2, 0.16); } break;
@@ -476,6 +479,7 @@ function updateClock() {
 
 const LABELS = {
   attack: ['パス', 'シュート', 'スルー', 'ロング'],
+  attackLoop: ['パス', 'シュート', 'スルー', 'ループ'],
   mate: ['パス要求', 'シュート', 'スルー', 'ロング'],
   defend: ['切替', 'スライ<br>ディング', 'プレス', 'タックル'],
   throwin: ['スロー', 'ロング<br>スロー', 'スロー', 'ロング<br>スロー'],
@@ -499,7 +503,7 @@ function updateButtons() {
     } else if (pd.type === 'penalty' && !pd.team.human) { key = 'pkdef'; hint = 'スティックの上下でGKが跳ぶ方向を選ぶ'; }
     else key = 'none';
   } else if (m.so || m.o.practice === 'fk') key = 'none';
-  else if (m.ball.owner === m.active) key = 'attack';
+  else if (m.ball.owner === m.active) key = m.active && m.loopZone(m.active) ? 'attackLoop' : 'attack';
   else if (m.ball.owner && m.ball.owner.team.human) key = 'mate';
   else if (m.pass && m.pass.from.team.human) key = 'mate';
   const sig = key + hint;
