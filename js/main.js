@@ -6,7 +6,8 @@ import { Match, TACTICS } from './match.js';
 import { Input } from './controls.js';
 import { Sound } from './audio.js';
 import { Voice, rd, teamFull, teamShort, pick } from './voice.js';
-import { loadRecords, saveRecords, clearRecords, emptyRecords, addMatch, addCup, topScorers } from './records.js';
+import { loadRecords, saveRecords, clearRecords, emptyRecords, addMatch, addCup, addLeague, topScorers } from './records.js';
+import * as L from './league.js';
 import { createCup, loadCup, saveCup, clearCup, nextMatch, recordUser, standings, winner, played, cupLine, GROUPS, STAGE_NAME } from './tournament.js';
 
 const $ = s => document.querySelector(s);
@@ -73,6 +74,7 @@ window.addEventListener('keydown', wakeAudio, true);
 sound.enabled = prefs.sound;
 let match = null, meshes = [], mode = 'title', paused = false;
 let setupMode = 'match', cup = loadCup(), cupMatch = false, records = loadRecords();
+let league = L.loadLeague(), lgMatch = false;
 let replay = null, acc = 0, last = performance.now();
 let clips = [];   // この試合のゴールシーン（名場面集で使う）
 const cam = { x: 0, z: 0, shake: 0 };
@@ -228,7 +230,15 @@ function commentate(type, d) {
       else txt = `試合終了。${score()}、引き分けです`;
       // 大会の結果はこのあと記録されるので、優勝かどうかは少し後で見る
       voice.later(600, () => {
-        if (cupMatch && cup && cup.stage === 'done' && cup.champion === cup.my) txt += '。そして、優勝です！';
+        // 「！」で終わる文には「。」を重ねない
+        const more = x => { txt = /[！!]$/.test(txt) ? `${txt} ${x}` : `${txt}。${x}`; };
+        if (cupMatch && cup && cup.stage === 'done' && cup.champion === cup.my) more('そして、優勝です！');
+        if (lgMatch && league) {
+          if (league.done && league.rank === 1) more('そして、リーグ優勝です！');
+          else if (league.done) more(`最終順位は${league.rank}位でした`);
+          else if (L.clinched(league) === league.my && !league.clinchSaid) { league.clinchSaid = true; L.saveLeague(league); more('この結果で、リーグ優勝が決まりました！'); }
+          else more(`いま${L.rankOf(league, league.my)}位です`);
+        }
         voice.say(txt, 4, diff > 0 ? { pitch: 1.1 } : {});
       });
       break;
@@ -304,6 +314,12 @@ function onEvent(type, d) {
           recordUser(cup, a, b, match.so ? match.so.score.slice() : null);
           if (cup.stage === 'done' && !cup.counted) { cup.counted = true; addCup(records, cup); }
           saveCup(cup);
+        }
+        if (lgMatch) {
+          const [a, b] = match.score();
+          L.recordUser(league, a, b);
+          if (league.done && !league.counted) { league.counted = true; addLeague(records, league); }
+          L.saveLeague(league);
         }
         recordMatch();
         setTimeout(() => showHalf(true), 2000);
@@ -720,7 +736,7 @@ function recordMatch() {
   if (!match || match.pr || match.o.autoplay) return;
   const [A, B] = match.teams;
   addMatch(records, {
-    my: A.data.id, opp: B.data.id, gf: A.stats.goals, ga: B.stats.goals, pk: match.so ? match.so.score.slice() : null, cup: cupMatch,
+    my: A.data.id, opp: B.data.id, gf: A.stats.goals, ga: B.stats.goals, pk: match.so ? match.so.score.slice() : null, cup: cupMatch, lg: lgMatch,
     weather: match.o.weather || 'sunny', night: !!match.o.night,
     scorers: match.events.filter(e => e.team === 0 && !e.name.endsWith('(OG)')).map(e => e.name),
   });
@@ -731,9 +747,9 @@ const gd = s => { const v = s.gf - s.ga; return `${v > 0 ? '+' : ''}${v}`; };
 const md = d => { const [, m, dd] = d.split('-'); return `${+m}/${+dd}`; };
 function renderRecords() {
   const r = records, a = r.all;
-  $('#recSub').textContent = a.p ? '最後まで戦った試合と大会を記録しています（練習は含みません）' : '';
+  $('#recSub').textContent = a.p ? '最後まで戦った試合・大会・リーグ戦を記録しています（練習は含みません）' : '';
   if (!a.p) {
-    $('#recBody').innerHTML = '<div class="empty">まだ記録がありません。<br>試合や大会の試合を最後まで戦うと、ここに勝敗や得点が記録されます。</div>';
+    $('#recBody').innerHTML = '<div class="empty">まだ記録がありません。<br>試合・大会・リーグ戦の試合を最後まで戦うと、ここに勝敗や得点が記録されます。</div>';
     $('#recClear').classList.add('hidden');
     return;
   }
@@ -746,12 +762,13 @@ function renderRecords() {
   const facts = [
     ['連勝・無敗', `最長${run.bestWin}連勝　最長${run.bestUnbeaten}試合負けなし${now ? `（いま${now}）` : ''}`],
     ['大会', c.n ? `${c.n}回出場　優勝${c.won}回　準優勝${c.final}回　ベスト4 ${c.semi}回` : 'まだ最後まで戦った大会はありません'],
+    ['リーグ戦', r.leagues.n ? `${r.leagues.n}回完走　優勝${r.leagues.won}回　最高${r.leagues.best}位` : 'まだ最後まで戦ったリーグ戦はありません'],
     ['PK戦', a.pkw + a.pkl ? `${a.pkw}勝${a.pkl}敗` : 'なし'],
     ['最大の勝ち', r.best ? `${r.best.gf}-${r.best.ga}　${esc(teamOf(r.best.my).short)} 対 ${esc(teamOf(r.best.opp).name)}（${md(r.best.date)}）` : 'まだありません'],
   ];
   const left = `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` +
     `<table class="gtab"><caption>使ったチーム</caption><tr><th style="text-align:left">チーム</th><th>試</th><th>勝</th><th>分</th><th>敗</th><th>得失</th><th>優勝</th></tr>` +
-    Object.entries(r.team).sort((x, y) => y[1].p - x[1].p).map(([id, s]) => `<tr><td class="tn">${chipOf(id)}${esc(teamOf(id).name)}</td><td>${s.p}</td><td>${s.w}</td><td>${s.d}</td><td>${s.l}</td><td>${gd(s)}</td><td class="pt">${c.byTeam[id] || 0}</td></tr>`).join('') + '</table>' +
+    Object.entries(r.team).sort((x, y) => y[1].p - x[1].p).map(([id, s]) => `<tr><td class="tn">${chipOf(id)}${esc(teamOf(id).name)}</td><td>${s.p}</td><td>${s.w}</td><td>${s.d}</td><td>${s.l}</td><td>${gd(s)}</td><td class="pt">${(c.byTeam[id] || 0) + (r.leagues.byTeam[id] || 0)}</td></tr>`).join('') + '</table>' +
     `<table class="gtab"><caption>相手別</caption><tr><th style="text-align:left">相手</th><th>試</th><th>勝</th><th>分</th><th>敗</th><th>得失</th></tr>` +
     Object.entries(r.vs).sort((x, y) => y[1].p - x[1].p).map(([id, s]) => `<tr><td class="tn">${chipOf(id)}${esc(teamOf(id).name)}</td><td>${s.p}</td><td>${s.w}</td><td>${s.d}</td><td>${s.l}</td><td>${gd(s)}</td></tr>`).join('') + '</table>';
   const sc = topScorers(r);
@@ -760,7 +777,7 @@ function renderRecords() {
     `<div class="sec">最近の試合</div><div class="recent">${r.recent.map(x => {
       const res = x.gf > x.ga ? 'w' : x.gf < x.ga ? 'l' : 'd';
       const pk = x.pk ? `（PK ${x.pk[0]}-${x.pk[1]}）` : '';
-      return `<span class="l">${md(x.date)}${x.cup ? '・大会' : ''}</span><span class="r ${res}">${{ w: '勝', d: '分', l: '敗' }[res]}</span>` +
+      return `<span class="l">${md(x.date)}${x.cup ? '・大会' : x.lg ? '・リーグ' : ''}</span><span class="r ${res}">${{ w: '勝', d: '分', l: '敗' }[res]}</span>` +
         `<span>${esc(teamOf(x.my).short)} 対 ${esc(teamOf(x.opp).name)}</span><span class="sc">${x.gf}-${x.ga}${pk}</span><span class="l">${wx(x)}</span>`;
     }).join('')}</div>`;
   h += `<div class="grid2"><div>${left}</div><div>${right}</div></div>`;
@@ -808,7 +825,7 @@ $('#tacBtn').addEventListener('pointerdown', e => {
 $('#tacPanel').addEventListener('pointerdown', e => { e.stopPropagation(); const b = e.target.closest('button'); if (b) chooseTac(b.dataset.k); });
 
 // ---------- 画面遷移 ----------
-const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime', '#cup', '#practice', '#records'];
+const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime', '#cup', '#league', '#practice', '#records'];
 function show(id) { for (const s of screens) $(s).classList.toggle('hidden', s !== id); }
 
 function startDemo() {
@@ -821,10 +838,11 @@ function startDemo() {
 
 function toTitle(screen = '#title') {
   if (reel) endReel(false);
-  mode = 'title'; paused = false; cupMatch = false;
+  mode = 'title'; paused = false; cupMatch = false; lgMatch = false;
   voice.stop();
   $('#hud').classList.add('hidden'); $('#controls').classList.add('hidden'); $('#fade').classList.remove('on');
   if (screen === '#cup') renderCup();
+  if (screen === '#league') renderLeague();
   if (screen === '#practice') renderPractice();
   show(screen);
   startDemo();
@@ -843,9 +861,11 @@ function renderSetup() {
   };
   mk($('#myTeams'), 'my', $('#myName'));
   mk($('#cpuTeams'), 'cpu', $('#cpuName'));
-  const isCup = setupMode === 'cup';
-  $('#cpuCol').classList.toggle('hidden', isCup); $('#cupInfo').classList.toggle('hidden', !isCup);
-  $('#kickoff').textContent = isCup ? '大会をはじめる' : 'キックオフ';
+  const isCup = setupMode === 'cup', isLg = setupMode === 'league';
+  $('#cpuCol').classList.toggle('hidden', isCup || isLg); $('#cupInfo').classList.toggle('hidden', !isCup); $('#lgInfo').classList.toggle('hidden', !isLg);
+  $('#kickoff').textContent = isCup ? '大会をはじめる' : isLg ? 'リーグ戦をはじめる' : 'キックオフ';
+  if (!prefs.legs) prefs.legs = 2;
+  $('#legsSeg').innerHTML = [[1, '7試合（各1回）'], [2, '14試合（ホーム＆アウェー）']].map(([v, n]) => `<button data-g="${v}" class="${v === prefs.legs ? 'sel' : ''}">${n}</button>`).join('');
   const my = TEAMS.find(t => t.id === prefs.my);
   const form = prefs.form || my.formation;
   $('#formSeg').innerHTML = Object.keys(FORMATIONS).map(f => `<button data-f="${f}" class="${f === form ? 'sel' : ''}">${f}</button>`).join('');
@@ -869,12 +889,18 @@ $('#diffSeg').addEventListener('click', e => { const b = e.target.closest('butto
 $('#lenSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.len = +b.dataset.l; sound.click(); renderSetup(); });
 $('#speedSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.speed = +b.dataset.s; sound.click(); renderSetup(); });
 bindEnvSegs('#wxSeg', '#timeSeg', () => renderSetup());
+$('#legsSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.legs = +b.dataset.g; sound.click(); savePrefs(); renderSetup(); });
 
 $('#toSetup').addEventListener('click', () => { sound.init(); sound.setEnabled(prefs.sound); sound.click(); setupMode = 'match'; renderSetup(); show('#setup'); });
 $('#toCup').addEventListener('click', () => {
   sound.init(); sound.setEnabled(prefs.sound); sound.click();
   if (cup && cup.stage !== 'done') { renderCup(); show('#cup'); }
   else { setupMode = 'cup'; renderSetup(); show('#setup'); }
+});
+$('#toLeague').addEventListener('click', () => {
+  sound.init(); sound.setEnabled(prefs.sound); sound.click();
+  if (league && !league.done) { renderLeague(); show('#league'); }
+  else { setupMode = 'league'; renderSetup(); show('#setup'); }
 });
 $('#setupBack').addEventListener('click', () => show('#title'));
 let helpReturn = '#title';
@@ -891,8 +917,14 @@ $('#kickoff').addEventListener('click', () => {
     renderCup(); show('#cup');
     return;
   }
+  if (setupMode === 'league') {
+    league = L.createLeague({ my: prefs.my, form: prefs.form, diff: prefs.diff, len: prefs.len, legs: prefs.legs || 2 });
+    L.saveLeague(league);
+    renderLeague(); show('#league');
+    return;
+  }
   if (prefs.cpu === prefs.my) return;
-  cupMatch = false;
+  cupMatch = false; lgMatch = false;
   startMatch({ my: prefs.my, cpu: prefs.cpu, form: prefs.form, diff: prefs.diff, len: prefs.len });
 });
 let lastOpts = null;
@@ -908,13 +940,14 @@ function startMatch(opts) {
   updateScore();
   sound.whistle('long');
   voice.stop();
-  const intro = cupMatch ? ({ group: `大会、第${cup.round}節。`, semi: '準決勝です。', final: 'いよいよ決勝です。' }[cup.stage] || '') : '';
+  const intro = cupMatch ? ({ group: `大会、第${cup.round}節。`, semi: '準決勝です。', final: 'いよいよ決勝です。' }[cup.stage] || '')
+    : lgMatch ? `リーグ戦、第${league.round}節。${league.round === league.rounds ? '最終節です。' : ''}` : '';
   const prIntro = { pk: 'PKの練習です', fk: 'フリーキックの練習です', pass: 'パス回しの練習です。何本つなげられるでしょうか' }[opts.practice];
   const envLine = { 'sunny-day': '', 'sunny-night': 'ナイトゲームです。', 'rain-day': '雨が降っています。ボールがよく滑りそうです。', 'rain-night': '雨のナイトゲーム。ボールがよく滑りそうです。',
     'snow-day': '雪が舞っています。ボールが止まりやすいピッチです。', 'snow-night': '雪の舞うナイトゲームです。' }[`${opts.weather}-${opts.night ? 'night' : 'day'}`] || '';
   voice.later(900, () => { if (mode === 'match') voice.say(prIntro || `${intro}${envLine}${teamFull(match.teams[0])}対${teamFull(match.teams[1])}、まもなくキックオフです`, 2); });
   if (opts.practice) showComment({ pk: 'PK練習：蹴る番と守る番が交互に来ます', fk: 'FK練習：壁を越えてゴールの隅を狙おう', pass: 'パス回し：相手に取られずに何本つなげられるか' }[opts.practice]);
-  else showComment(`${cupMatch ? `${cupLine(cup)}　${match.teams[0].data.name} 対 ${match.teams[1].data.name}` : `${match.teams[0].data.name} 対 ${match.teams[1].data.name}、まもなくキックオフ`}（${envName(opts.weather, opts.night)}）`);
+  else showComment(`${cupMatch ? `${cupLine(cup)}　${match.teams[0].data.name} 対 ${match.teams[1].data.name}` : lgMatch ? `リーグ戦 ${L.leagueLine(league)}　${match.teams[0].data.name} 対 ${match.teams[1].data.name}` : `${match.teams[0].data.name} 対 ${match.teams[1].data.name}、まもなくキックオフ`}（${envName(opts.weather, opts.night)}）`);
   try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); } catch { /* 全画面不可 */ }
 }
 
@@ -928,7 +961,7 @@ function pause() {
   $('#qualBtn').textContent = `画質：${prefs.quality === 'high' ? '高' : '軽量'}`;
   $('#speedBtn').textContent = `スピード：${speedName()}`;
   $('#openSubs').classList.toggle('hidden', !!match.so || !!match.pr);
-  $('#quit').textContent = match.pr ? '練習をやめる' : cupMatch ? '試合をやめる（記録しない）' : '試合をやめる';
+  $('#quit').textContent = match.pr ? '練習をやめる' : cupMatch || lgMatch ? '試合をやめる（記録しない）' : '試合をやめる';
   $('#controls').classList.add('hidden');
   sound.setExcitement(0, false);
   show('#pause');
@@ -949,7 +982,7 @@ $('#speedBtn').addEventListener('click', () => {
   savePrefs(); applySpeed(); $('#speedBtn').textContent = `スピード：${speedName()}`;
 });
 $('#qualBtn').addEventListener('click', () => { prefs.quality = prefs.quality === 'high' ? 'low' : 'high'; savePrefs(); applyQuality(); $('#qualBtn').textContent = `画質：${prefs.quality === 'high' ? '高' : '軽量'}`; });
-$('#quit').addEventListener('click', () => toTitle(match && match.pr ? '#practice' : cupMatch ? '#cup' : '#title'));
+$('#quit').addEventListener('click', () => toTitle(match && match.pr ? '#practice' : cupMatch ? '#cup' : lgMatch ? '#league' : '#title'));
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 window.addEventListener('keydown', e => {
   if (e.code === 'KeyT' && tacAvailable()) { const ks = Object.keys(TACTICS); chooseTac(ks[(ks.indexOf(match.teams[0].tactic) + 1) % ks.length]); return; }
@@ -1002,7 +1035,7 @@ function showHalf(final) {
   $('#htScorers').innerHTML = `<div>${sc(0)}</div><div>${sc(1)}</div>`;
   $('#htStats').innerHTML = statRows();
   $('#htSubs').textContent = final ? 'タイトルへ' : '選手交代';
-  $('#htGo').textContent = final ? (cupMatch ? '大会の画面へ' : 'もう一度') : '後半開始';
+  $('#htGo').textContent = final ? (cupMatch ? '大会の画面へ' : lgMatch ? 'リーグの画面へ' : 'もう一度') : '後半開始';
   $('#halftime').dataset.final = final ? '1' : '';
   $('#htReel').classList.toggle('hidden', !clips.length);
   $('#htReel').textContent = `名場面（${clips.length}）`;
@@ -1018,6 +1051,7 @@ function showHalf(final) {
 $('#htGo').addEventListener('click', () => {
   if ($('#halftime').dataset.final) {
     if (cupMatch) { toTitle('#cup'); return; }
+    if (lgMatch) { toTitle('#league'); return; }
     startMatch(lastOpts); return;
   }
   match.resumeSecondHalf();
@@ -1077,7 +1111,7 @@ $('#cupPlay').addEventListener('click', () => {
   if (cup.stage === 'done') { clearCup(); cup = null; setupMode = 'cup'; renderSetup(); show('#setup'); return; }
   const m = nextMatch(cup);
   if (!m) return;
-  cupMatch = true;
+  cupMatch = true; lgMatch = false;
   startMatch({ my: cup.my, cpu: m.h === cup.my ? m.a : m.h, form: cup.form, diff: cup.diff, len: cup.len, knockout: cup.stage !== 'group' });
 });
 $('#cupHome').addEventListener('click', () => { sound.click(); show('#title'); });
@@ -1085,6 +1119,71 @@ $('#cupQuit').addEventListener('click', () => {
   // 押し間違いを防ぐため2回押しで確定
   if (!quitArmed) { quitArmed = true; $('#cupQuit').textContent = 'もう一度押すとやめます'; setTimeout(() => { if (quitArmed) { quitArmed = false; $('#cupQuit').textContent = '大会をやめる'; } }, 3000); return; }
   quitArmed = false; clearCup(); cup = null; sound.click(); show('#title');
+});
+
+// ---------- リーグ戦 ----------
+const FORM_MARK = { w: '<i class="fw">勝</i>', d: '<i class="fd">分</i>', l: '<i class="fl">敗</i>' };
+function lgRow(m, label = true) {
+  const my = league.my, mine = id => (id === my ? ' mine' : '');
+  const w = played(m) ? (m.hs > m.as ? m.h : m.hs < m.as ? m.a : null) : null;
+  const sc = played(m) ? `${m.hs} - ${m.as}` : 'vs';
+  return `<span class="l">${label ? `第${m.r}節` : ''}</span><span class="h${w === m.h ? ' w' : ''}${mine(m.h)}">${esc(teamOf(m.h).short)}</span>` +
+    `<span class="sc">${sc}</span><span class="${w === m.a ? 'w' : ''}${mine(m.a)}">${esc(teamOf(m.a).short)}</span>`;
+}
+function renderLeague() {
+  const lg = league, t = L.table(lg);
+  $('#lgTitle').textContent = L.leagueLine(lg);
+  $('#lgMe').innerHTML = `${teamIcon(teamOf(lg.my))}${esc(teamOf(lg.my).name)}`;
+  $('#lgTable').innerHTML = `<table class="gtab ltab"><tr><th></th><th style="text-align:left">チーム</th><th>試</th><th>勝</th><th>分</th><th>敗</th><th>得</th><th>失</th><th>差</th><th>点</th><th class="fm">直近</th></tr>` +
+    t.map((r, i) => `<tr class="${i === 0 ? 'q' : ''}${r.id === lg.my ? ' mine' : ''}"><td>${i + 1}</td><td class="tn">${chipOf(r.id)}${esc(teamOf(r.id).name)}</td>` +
+      `<td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf}</td><td>${r.ga}</td><td>${r.gf - r.ga > 0 ? '+' : ''}${r.gf - r.ga}</td><td class="pt">${r.pts}</td>` +
+      `<td class="fm">${r.form.slice(-3).map(f => FORM_MARK[f]).join('')}</td></tr>`).join('') + '</table>';
+  let side = '';
+  const nm = L.nextMatch(lg);
+  const cl = !lg.done && L.clinched(lg);
+  if (lg.done) {
+    side += `<div class="champ card2"><small>リーグ優勝</small><div class="t">${esc(teamOf(lg.champion).name)}</div><small>${lg.rank === 1 ? 'おめでとうございます！' : `あなたの最終順位：${lg.rank}位（${t.length}チーム中）`}</small></div>`;
+  } else if (nm) {
+    const oppId = nm.h === lg.my ? nm.a : nm.h, opp = teamOf(oppId);
+    const style = { balanced: 'バランス', possession: 'パスでつなぐ', counter: '速攻', press: '前から奪う' }[opp.style];
+    const started = lg.matches.some(played);
+    const after = L.myMatches(lg).filter(m => !played(m) && m !== nm).slice(0, 2)
+      .map(m => `第${m.r}節 ${esc(teamOf(m.h === lg.my ? m.a : m.h).short)}（${m.h === lg.my ? 'H' : 'A'}）`).join('　');
+    side += `<div class="card2"><small>次の試合　第${lg.round}節${lg.round === lg.rounds ? '（最終節）' : ''}　${nm.h === lg.my ? 'ホーム' : 'アウェー'}</small>` +
+      `<div class="vs"><span>${esc(teamOf(lg.my).name)}</span><b>VS</b><span>${esc(opp.name)}</span></div>` +
+      `<small>相手：${started ? `いま${L.rankOf(lg, oppId)}位・` : ''}総合${opp.rating}・${style}</small>` +
+      `${after ? `<small class="after">このあと：${after}</small>` : ''}</div>`;
+    if (cl) side += `<div class="card2 clinch">${cl === lg.my ? 'リーグ優勝が決まりました！　残りの試合も戦えます' : `${esc(teamOf(cl).name)}の優勝が決まりました`}</div>`;
+  }
+  if (lg.last.length) {
+    const r = lg.matches[lg.last[0]].r;
+    side += `<div class="sec">第${r}節の結果</div><div class="res">${lg.last.map(i => lgRow(lg.matches[i], false)).join('')}</div>`;
+  }
+  const done = L.myMatches(lg).filter(played);
+  if (done.length) {
+    const s = done.reduce((a, m) => { const my = m.h === lg.my ? m.hs : m.as, op = m.h === lg.my ? m.as : m.hs; a[my > op ? 'w' : my < op ? 'l' : 'd']++; return a; }, { w: 0, d: 0, l: 0 });
+    side += `<div class="sec" style="margin-top:8px">あなたの成績</div><div class="lgsum">${s.w}勝 ${s.d}分 ${s.l}敗<span>${t.find(r => r.id === lg.my).form.slice(-7).map(f => FORM_MARK[f]).join('')}</span></div>`;
+  }
+  $('#lgSide').innerHTML = side;
+  $('#lgPlay').textContent = lg.done ? '新しいリーグ戦' : `第${lg.round}節を戦う`;
+  $('#lgQuit').classList.toggle('hidden', lg.done);
+  $('#lgQuit').textContent = 'リーグ戦をやめる'; lgQuitArmed = false;
+  if (lg.done && lg.rank === 1 && !lg.celebrated) { lg.celebrated = true; L.saveLeague(lg); sound.cheer(); }
+}
+let lgQuitArmed = false;
+$('#lgPlay').addEventListener('click', () => {
+  sound.init(); sound.setEnabled(prefs.sound);
+  if (league.done) { L.clearLeague(); league = null; setupMode = 'league'; renderSetup(); show('#setup'); return; }
+  const m = L.nextMatch(league);
+  if (!m) return;
+  lgMatch = true; cupMatch = false;
+  startMatch({ my: league.my, cpu: m.h === league.my ? m.a : m.h, form: league.form, diff: league.diff, len: league.len });
+});
+$('#lgHome').addEventListener('click', () => { sound.click(); show('#title'); });
+$('#lgQuit').addEventListener('click', () => {
+  // 押し間違いを防ぐため2回押しで確定
+  if (!lgQuitArmed) { lgQuitArmed = true; $('#lgQuit').textContent = 'もう一度押すとやめます'; setTimeout(() => { if (lgQuitArmed) { lgQuitArmed = false; $('#lgQuit').textContent = 'リーグ戦をやめる'; } }, 3000); return; }
+  lgQuitArmed = false; L.clearLeague(); league = null; sound.click(); show('#title');
 });
 
 // ---------- 練習モード ----------
@@ -1119,4 +1218,4 @@ applyQuality();
 $('#loading').remove();
 toTitle();
 requestAnimationFrame(t => { last = t; frame(t); });
-window.__game = { get match() { return match; }, get cup() { return cup; }, get records() { return records; }, input, prefs, sound, env, ball: ballMesh };
+window.__game = { get match() { return match; }, get cup() { return cup; }, get league() { return league; }, get records() { return records; }, input, prefs, sound, env, ball: ballMesh };

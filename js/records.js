@@ -4,6 +4,7 @@ const blank = () => ({ p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pkw: 0, pkl: 0 });
 
 export function emptyRecords() {
   return { v: 1, all: blank(), team: {}, vs: {}, scorers: {}, cups: { n: 0, won: 0, final: 0, semi: 0, group: 0, byTeam: {} },
+    leagues: { n: 0, won: 0, best: 0, byTeam: {} },
     run: { win: 0, unbeaten: 0, bestWin: 0, bestUnbeaten: 0 }, best: null, recent: [] };
 }
 
@@ -19,7 +20,7 @@ export function clearRecords() { try { localStorage.removeItem(KEY); } catch { /
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-// m: { my, opp, gf, ga, pk: [自分, 相手] | null, cup: bool, weather, night, scorers: [選手名…] }
+// m: { my, opp, gf, ga, pk: [自分, 相手] | null, cup: bool, lg: bool, weather, night, scorers: [選手名…] }
 export function addMatch(r, m) {
   const res = m.gf > m.ga ? 'w' : m.gf < m.ga ? 'l' : 'd';
   const add = s => {
@@ -41,7 +42,7 @@ export function addMatch(r, m) {
   if (margin > 0 && (!r.best || margin > r.best.gf - r.best.ga || (margin === r.best.gf - r.best.ga && m.gf > r.best.gf))) {
     r.best = { my: m.my, opp: m.opp, gf: m.gf, ga: m.ga, date };
   }
-  r.recent.unshift({ date, my: m.my, opp: m.opp, gf: m.gf, ga: m.ga, pk: m.pk, cup: !!m.cup, w: m.weather, n: !!m.night });
+  r.recent.unshift({ date, my: m.my, opp: m.opp, gf: m.gf, ga: m.ga, pk: m.pk, cup: !!m.cup, lg: !!m.lg, w: m.weather, n: !!m.night });
   r.recent = r.recent.slice(0, 10);
   return res;
 }
@@ -54,6 +55,14 @@ export function addCup(r, cup) {
   else if (cup.out === 'final') c.final++;
   else if (cup.out === 'semi') c.semi++;
   else c.group++;
+}
+
+// リーグ戦が終わったときに1回だけ呼ぶ
+export function addLeague(r, lg) {
+  const c = r.leagues;
+  c.n++;
+  if (lg.rank === 1) { c.won++; c.byTeam[lg.my] = (c.byTeam[lg.my] || 0) + 1; }
+  c.best = c.best ? Math.min(c.best, lg.rank) : lg.rank;
 }
 
 export function topScorers(r, n = 5) {
