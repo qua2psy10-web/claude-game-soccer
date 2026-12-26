@@ -172,6 +172,17 @@ h1,h2,h3{margin:0;line-height:1.05}
 @media (prefers-reduced-motion:reduce){#rotate .ph{animation:none}}
 /* ---- 通算成績 ---- */
 #records .panel{width:min(100%,940px)}
+#league .panel{width:min(100%,960px)}
+.lggrid{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.ltab td,.ltab th{padding-left:3px;padding-right:3px}
+.ltab .fm i,.lgsum i{display:inline-block;width:15px;height:15px;line-height:15px;border-radius:3px;font-style:normal;font-size:9px;font-weight:900;margin-left:1px;text-align:center}
+.fw{background:#2fb35a;color:#fff}.fd{background:#7d8796;color:#fff}.fl{background:#d9534f;color:#fff}
+.lgsum{font-weight:900;font-size:15px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.clinch{color:var(--gold);font-weight:800;font-size:13px}
+.card2 small.after{display:block;margin-top:2px;color:var(--dim)}
+#lgSide .vs{font-size:15px}#lgSide .vs span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-height:420px){#lgSide .res{font-size:12px;gap:0 8px}#lgSide .sec{margin-bottom:2px}.lgsum{font-size:13px}#league .foot{margin-top:4px}}
+@media (max-width:700px){.ltab th.fm,.ltab td.fm{display:none}}
 .tiles{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin-bottom:8px}
 .tile{border:1px solid var(--line);border-radius:9px;padding:5px 4px;text-align:center;background:rgba(255,255,255,.03)}
 .tile b{display:block;font-size:20px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1.15}
@@ -223,7 +234,8 @@ h1,h2,h3{margin:0;line-height:1.05}
 .champ{text-align:center;padding:10px 0}
 .champ .t{font-size:clamp(26px,5vw,40px);font-weight:900;font-style:italic;color:var(--gold)}
 .cta.alt{background:transparent;color:var(--gold);border:2px solid var(--gold);box-shadow:none}
-#cupInfo p{margin:0 0 6px;font-size:13px;color:#dfe8f5;line-height:1.6}
+#cupInfo p,#lgInfo p{margin:0 0 6px;font-size:13px;color:#dfe8f5;line-height:1.6}
+@media (max-height:500px){#cupInfo p,#lgInfo p{font-size:12px;line-height:1.45;margin-bottom:4px}#cupInfo p.note,#lgInfo p.note{display:none}#legsSeg button{padding-top:6px;padding-bottom:6px}}
 @media (max-height:420px){.gtab{font-size:12px;margin-bottom:4px}.gtab td{padding:2px 4px}.cuphead{margin-bottom:4px}.cuphead h2{font-size:19px}.card2{padding:6px 10px;margin-bottom:6px}}
 /* ---- 練習モード ---- */
 #practice .panel{width:min(100%,860px)}
@@ -285,6 +297,7 @@ h1,h2,h3{margin:0;line-height:1.05}
   <div class="row">
     <button class="cta" id="toSetup">試合をはじめる</button>
     <button class="cta alt" id="toCup">大会モード</button>
+    <button class="cta alt" id="toLeague">リーグ戦</button>
     <button class="ghost" id="toPractice">練習</button>
     <button class="ghost" id="toRecords">記録</button>
     <button class="ghost" id="toHelp">操作方法</button>
@@ -299,7 +312,11 @@ h1,h2,h3{margin:0;line-height:1.05}
       <div id="cupInfo" class="hidden"><div class="sec">大会モード</div>
         <p>8チームが2つのグループに分かれて総当たりで3試合。各グループの上位2チームが準決勝に進みます。</p>
         <p>準決勝と決勝は引き分けならPK戦。蹴るときはシュートボタン、相手が蹴るときはスティックの上下でGKが跳ぶ方向を決めます。</p>
-        <p style="color:var(--dim);font-size:12px">途中でやめても、次に開いたとき続きから遊べます。</p></div>
+        <p class="note" style="color:var(--dim);font-size:12px">途中でやめても、次に開いたとき続きから遊べます。</p></div>
+      <div id="lgInfo" class="hidden"><div class="sec">リーグ戦</div>
+        <p>8チームの総当たり。勝ちは3点、引き分けは1点で、勝点がいちばん多いチームが優勝（同じなら得失点差、総得点の順）。</p>
+        <div class="seg" id="legsSeg"></div>
+        <p class="note" style="color:var(--dim);font-size:12px;margin-top:6px">途中でやめても、次に開いたとき続きから遊べます。</p></div>
     </div>
     <div class="opts">
       <div><div class="sec">フォーメーション</div><div class="seg" id="formSeg"></div></div>
@@ -329,6 +346,21 @@ h1,h2,h3{margin:0;line-height:1.05}
       <button class="ghost" id="cupHome">タイトルへ</button>
       <button class="ghost" id="cupQuit">大会をやめる</button>
       <button class="cta" id="cupPlay" style="margin-left:auto">試合開始</button>
+    </div>
+  </div>
+</section>
+
+<section id="league" class="screen hidden">
+  <div class="panel">
+    <div class="cuphead"><h2 id="lgTitle"></h2><span class="sec" style="margin:0">リーグ戦</span><span class="me" id="lgMe"></span></div>
+    <div class="grid2 lggrid">
+      <div id="lgTable"></div>
+      <div id="lgSide"></div>
+    </div>
+    <div class="foot">
+      <button class="ghost" id="lgHome">タイトルへ</button>
+      <button class="ghost" id="lgQuit">リーグ戦をやめる</button>
+      <button class="cta" id="lgPlay" style="margin-left:auto">試合開始</button>
     </div>
   </div>
 </section>
