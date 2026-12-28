@@ -4,7 +4,7 @@ import { simMatch, played } from './tournament.js';
 
 const KEY = 'fieldstriker11.league';
 const rnd = Math.random;
-export const SIZE = TEAMS.length;   // 8チーム
+export const SIZE = 8;   // 8チーム（オリジナルチームがあるときは9チームから8チームを選ぶ）
 
 function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -39,7 +39,8 @@ function schedule(ids, legs) {
 }
 
 export function createLeague({ my, form, diff, len, legs }) {
-  const ids = shuffle(TEAMS.map(t => t.id));
+  const others = shuffle(TEAMS.map(t => t.id).filter(id => id !== my)).slice(0, SIZE - 1);
+  const ids = shuffle([my, ...others]);
   const matches = [];
   schedule(ids, legs).forEach((games, r) => games.forEach(([h, a]) => matches.push({ r: r + 1, h, a, hs: null, as: null })));
   return { v: 1, my, form, diff, len, legs, teams: ids, matches, rounds: (SIZE - 1) * legs, round: 1, last: [], done: false, champion: null, rank: null };

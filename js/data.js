@@ -69,7 +69,7 @@ export const TEAMS = [
     away: { shirt: '#5a2a82', shorts: '#5a2a82', socks: '#ffcc00', num: '#ffcc00' }, gk: '#00a3a3' },
 ];
 
-const SURNAMES = ['佐藤', '鈴木', '高橋', '田中', '伊藤', '渡辺', '山本', '中村', '小林', '加藤', '吉田', '山田',
+export const SURNAMES = ['佐藤', '鈴木', '高橋', '田中', '伊藤', '渡辺', '山本', '中村', '小林', '加藤', '吉田', '山田',
   '佐々木', '山口', '松本', '井上', '木村', '林', '清水', '山崎', '森', '池田', '橋本', '阿部', '石川', '前田',
   '藤田', '小川', '岡田', '後藤', '長谷川', '村上', '近藤', '石井', '坂本', '遠藤', '青木', '藤井', '西村', '福田',
   '太田', '三浦', '岡本', '松田', '中川', '中野', '原田', '小野', '竹内', '金子', '和田', '中山', '石田', '上田',
@@ -103,6 +103,8 @@ export function makeRoster(team) {
     let name;
     do { name = SURNAMES[Math.floor(r() * SURNAMES.length)]; } while (used.has(name));
     used.add(name);
+    // オリジナルチームは自分で付けた名前を使う（能力の決まり方は変えない）
+    if (team.names && team.names[i]) name = team.names[i];
     const v = () => (r() - 0.5) * 0.14;
     const sub = i >= 11 ? -0.04 : 0;
     const b = base + sub;
