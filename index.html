@@ -240,6 +240,39 @@ h1,h2,h3{margin:0;line-height:1.05}
 /* ---- 練習モード ---- */
 #practice .panel{width:min(100%,860px)}
 .teams8{grid-template-columns:repeat(8,minmax(0,1fr))}
+.teams.wide{grid-template-columns:repeat(5,minmax(0,1fr))}
+.teams8.wide{grid-template-columns:repeat(9,minmax(0,1fr))}
+.team.make{border-style:dashed;color:var(--dim)}
+.team.make .plus{font-size:20px;line-height:30px;height:30px;font-weight:900}
+/* ---- チーム作り ---- */
+#maker .panel{width:min(100%,940px)}
+#maker .cuphead .me span{font-size:15px}
+.mkf{display:flex;gap:8px;margin-bottom:8px}
+.mkf label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--dim);font-weight:700}
+.mkf label:first-child{flex:1;min-width:0}
+.mkf label:last-child{flex:0 0 5.2em}
+.mkr{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.mkr>span{flex:0 0 3.4em;font-size:12px;color:var(--dim);font-weight:700;white-space:nowrap}
+.mkr .sw,.mkr .seg{margin:0!important}
+#maker .grid2{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+#maker input{font-size:16px;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.07);color:var(--ink);width:100%;min-width:0;font-family:inherit}
+#maker input:focus{outline:2px solid var(--gold);outline-offset:-1px}
+.sw{display:flex;flex-wrap:wrap;gap:6px}
+.swatch{width:30px;height:30px;border-radius:50%;border:2px solid rgba(255,255,255,.35)}
+.swatch.sel{border:3px solid var(--gold);box-shadow:0 0 0 2px #0a1326 inset}
+#maker .seg{margin-bottom:8px}
+#maker .seg button{min-height:34px;padding:6px 10px}
+.mkhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.mkhead .sec{margin:0}
+.mkhead .dimn{font-weight:400}.mkhead button{white-space:nowrap;padding:5px 12px;border-radius:14px;border:1px solid var(--line);font-size:12px;font-weight:700}
+.mkpl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;max-height:min(52vh,330px);overflow:auto;padding-right:4px}
+.mkpl .sub{grid-column:1/-1;font-size:11px;color:var(--dim);font-weight:700;margin-top:4px}
+.mkp{display:flex;align-items:center;gap:6px}
+.mkp .pos{width:30px;font-size:10px;color:var(--dim);font-weight:800}
+.mkp b{width:20px;text-align:right;font-variant-numeric:tabular-nums;font-size:12px}
+.mkp input{padding:4px 7px!important}
+@media (max-height:500px){.swatch{width:24px;height:24px}.sw{gap:5px}.mkr{margin-bottom:5px}.mkpl{max-height:58vh}#maker .seg{margin-bottom:5px}#maker .seg button{min-height:28px;padding:3px 7px;font-size:12px}#maker input{padding:4px 8px;font-size:16px}.mkf{margin-bottom:5px}#maker .sec{margin-bottom:3px}#maker .cuphead{margin-bottom:4px}#maker .foot{margin-top:6px}}
+@media (max-width:720px){.mkhead .dimn{display:none}#maker .grid2{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr)}.mkpl{grid-template-columns:1fr}.swatch{width:21px;height:21px}.sw{gap:4px}.mkr{gap:6px}.mkr>span{flex-basis:2.9em}#maker .seg button{padding:3px 6px}}
 .prgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
 .prcard{text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.05);display:flex;flex-direction:column;gap:4px;min-height:44px}
 .prcard:active{border-color:var(--gold);background:rgba(255,207,51,.14)}
@@ -361,6 +394,33 @@ h1,h2,h3{margin:0;line-height:1.05}
       <button class="ghost" id="lgHome">タイトルへ</button>
       <button class="ghost" id="lgQuit">リーグ戦をやめる</button>
       <button class="cta" id="lgPlay" style="margin-left:auto">試合開始</button>
+    </div>
+  </div>
+</section>
+
+<section id="maker" class="screen hidden">
+  <div class="panel">
+    <div class="cuphead"><h2>チーム作り</h2><span class="sec" style="margin:0">オリジナルチーム</span><span class="me" id="mkPreview"></span></div>
+    <div class="grid2">
+      <div>
+        <div class="mkf">
+          <label>チーム名<input id="mkName" maxlength="12" autocomplete="off"></label>
+          <label>略称<input id="mkShort" maxlength="3" autocomplete="off" autocapitalize="characters" placeholder="英字3"></label>
+        </div>
+        <div class="mkr"><span>シャツ</span><div class="sw" id="mkShirt"></div></div>
+        <div class="mkr"><span>パンツ</span><div class="sw" id="mkShorts"></div></div>
+        <div class="mkr"><span>強さ</span><div class="seg" id="mkPow"></div></div>
+        <div class="mkr"><span>戦い方</span><div class="seg" id="mkStyle"></div></div>
+        <div class="mkr"><span>布陣</span><div class="seg" id="mkForm"></div></div>
+      </div>
+      <div>
+        <div class="mkhead"><div class="sec">選手の名前<small class="dimn">（6文字まで）</small></div><button id="mkRandom">おまかせ</button></div>
+        <div class="mkpl" id="mkPlayers"></div>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="ghost" id="mkBack">戻る（保存しない）</button>
+      <button class="cta" id="mkSave" style="margin-left:auto">保存してこのチームを選ぶ</button>
     </div>
   </div>
 </section>

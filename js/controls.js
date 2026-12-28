@@ -50,13 +50,16 @@ export class Input {
     }
 
     const map = { KeyJ: 'b1', KeyK: 'b2', KeyL: 'b3', KeyI: 'b4', ShiftLeft: 'dash', ShiftRight: 'dash', Space: 'b1' };
+    // 文字を入力している欄ではゲームの操作にしない
+    const typing = e => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     window.addEventListener('keydown', e => {
-      if (e.repeat) return;
+      if (e.repeat || typing(e)) return;
       this.keys.add(e.code);
       if (map[e.code]) { this._press(map[e.code]); e.preventDefault(); }
     });
     window.addEventListener('keyup', e => {
       this.keys.delete(e.code);
+      if (typing(e)) return;
       if (map[e.code]) this._release(map[e.code]);
     });
     window.addEventListener('blur', () => { this.keys.clear(); for (const id in this.btn) this._release(id); });

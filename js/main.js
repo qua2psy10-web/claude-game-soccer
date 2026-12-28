@@ -8,6 +8,7 @@ import { Sound } from './audio.js';
 import { Voice, rd, teamFull, teamShort, pick } from './voice.js';
 import { loadRecords, saveRecords, clearRecords, emptyRecords, addMatch, addCup, addLeague, topScorers } from './records.js';
 import * as L from './league.js';
+import * as MT from './myteam.js';
 import { createCup, loadCup, saveCup, clearCup, nextMatch, recordUser, standings, winner, played, cupLine, GROUPS, STAGE_NAME } from './tournament.js';
 
 const $ = s => document.querySelector(s);
@@ -19,6 +20,10 @@ const PREF_KEY = 'fieldstriker11.prefs';
 const prefs = Object.assign({ my: 'chk', cpu: 'wan', form: null, diff: 'normal', len: 5, cam: 1, sound: true, quality: 'high', speed: 0.8, voice: true, rec: {}, weather: 'sunny', time: 'day' },
   (() => { try { return JSON.parse(localStorage.getItem(PREF_KEY)) || {}; } catch { return {}; } })());
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { /* 保存できない環境 */ } };
+// オリジナルチームがあればチームの一覧に入れる
+let myDraft = MT.loadMyTeam();
+if (myDraft) MT.applyMyTeam(myDraft);
+for (const k of ['my', 'cpu']) if (!TEAMS.some(t => t.id === prefs[k])) prefs[k] = k === 'my' ? 'chk' : 'wan';
 
 // ---------- 3D ----------
 const canvas = $('#gl');
@@ -825,7 +830,7 @@ $('#tacBtn').addEventListener('pointerdown', e => {
 $('#tacPanel').addEventListener('pointerdown', e => { e.stopPropagation(); const b = e.target.closest('button'); if (b) chooseTac(b.dataset.k); });
 
 // ---------- 画面遷移 ----------
-const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime', '#cup', '#league', '#practice', '#records'];
+const screens = ['#title', '#setup', '#help', '#pause', '#subs', '#halftime', '#cup', '#league', '#practice', '#records', '#maker'];
 function show(id) { for (const s of screens) $(s).classList.toggle('hidden', s !== id); }
 
 function startDemo() {
@@ -855,7 +860,9 @@ function teamIcon(t) {
 }
 function renderSetup() {
   const mk = (el, key, nameEl) => {
-    el.innerHTML = TEAMS.map(t => `<button class="team${prefs[key] === t.id ? ' sel' : ''}" data-id="${t.id}">${teamIcon(t)}<span class="n">${t.short}</span><span class="r">${'★'.repeat(Math.round((t.rating - 70) / 3.5))}</span></button>`).join('');
+    const make = key === 'my' ? `<button class="team make" data-make="1"><span class="plus">${myDraft ? '✎' : '＋'}</span><span class="n">${myDraft ? '編集' : '作る'}</span></button>` : '';
+    el.innerHTML = TEAMS.map(t => `<button class="team${prefs[key] === t.id ? ' sel' : ''}" data-id="${t.id}">${teamIcon(t)}<span class="n">${esc(t.short)}</span><span class="r">${'★'.repeat(Math.round((t.rating - 70) / 3.5))}</span></button>`).join('') + make;
+    el.classList.toggle('wide', TEAMS.length + (make ? 1 : 0) > 8);
     const t = TEAMS.find(x => x.id === prefs[key]);
     nameEl.innerHTML = `${esc(t.name)}<small>総合${t.rating}・${{ balanced: 'バランス', possession: 'パスでつなぐ', counter: '速攻', press: '前から奪う' }[t.style]}</small>`;
   };
@@ -882,7 +889,7 @@ function bindEnvSegs(w, t, rerender) {
   $(w).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.weather = b.dataset.w; sound.click(); savePrefs(); rerender(); });
   $(t).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.time = b.dataset.t; sound.click(); savePrefs(); rerender(); });
 }
-$('#myTeams').addEventListener('click', e => { const b = e.target.closest('.team'); if (!b) return; prefs.my = b.dataset.id; prefs.form = null; if (prefs.cpu === prefs.my) prefs.cpu = TEAMS.find(t => t.id !== prefs.my).id; sound.click(); renderSetup(); });
+$('#myTeams').addEventListener('click', e => { const b = e.target.closest('.team'); if (!b) return; if (b.dataset.make) { sound.click(); openMaker('#setup'); return; } prefs.my = b.dataset.id; prefs.form = null; if (prefs.cpu === prefs.my) prefs.cpu = TEAMS.find(t => t.id !== prefs.my).id; sound.click(); renderSetup(); });
 $('#cpuTeams').addEventListener('click', e => { const b = e.target.closest('.team'); if (!b) return; if (b.dataset.id === prefs.my) return; prefs.cpu = b.dataset.id; sound.click(); renderSetup(); });
 $('#formSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.form = b.dataset.f; sound.click(); renderSetup(); });
 $('#diffSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; prefs.diff = b.dataset.d; sound.click(); renderSetup(); });
@@ -1121,6 +1128,59 @@ $('#cupQuit').addEventListener('click', () => {
   quitArmed = false; clearCup(); cup = null; sound.click(); show('#title');
 });
 
+// ---------- チーム作り ----------
+let draft = null, makerBack = '#setup';
+function openMaker(back) {
+  makerBack = back;
+  const d = myDraft || MT.defaultTeam();
+  draft = JSON.parse(JSON.stringify(d));
+  renderMaker(true);
+  show('#maker');
+}
+function renderMaker(full) {
+  const d = draft, t = MT.toTeam(d);
+  $('#mkPreview').innerHTML = `${teamIcon(t)}<span>${esc(d.short || 'ORG')}</span>`;
+  if (full) { $('#mkName').value = d.name; $('#mkShort').value = d.short; }
+  const sw = (list, cur, k) => list.map(c => `<button class="swatch${c === cur ? ' sel' : ''}" data-${k}="${c}" style="background:${c}" aria-label="色"></button>`).join('');
+  $('#mkShirt').innerHTML = sw(MT.SHIRTS, d.shirt, 'shirt');
+  $('#mkShorts').innerHTML = sw(MT.SHORTS, d.shorts, 'shorts');
+  $('#mkPow').innerHTML = MT.POWERS.map(([v, n]) => `<button data-p="${v}" class="${v === d.rating ? 'sel' : ''}">${n}</button>`).join('');
+  $('#mkStyle').innerHTML = MT.STYLES.map(([v, n]) => `<button data-st="${v}" class="${v === d.style ? 'sel' : ''}">${n}</button>`).join('');
+  $('#mkForm').innerHTML = Object.keys(FORMATIONS).map(f => `<button data-f="${f}" class="${f === d.formation ? 'sel' : ''}">${f}</button>`).join('');
+  if (full) {
+    const rs = MT.roles(d.formation), nums = MT.numbers(d);
+    $('#mkPlayers').innerHTML = rs.map((r, i) => `${i === 11 ? '<div class="sub">控え</div>' : ''}<label class="mkp"><span class="pos">${r}</span><b>${nums[i]}</b><input data-i="${i}" maxlength="6" value="${esc(d.names[i] || '')}" autocomplete="off" enterkeyhint="next"></label>`).join('');
+  }
+}
+$('#mkName').addEventListener('input', e => { draft.name = e.target.value; });
+$('#mkShort').addEventListener('input', e => { const v = e.target.value.toUpperCase(); if (v !== e.target.value) e.target.value = v; draft.short = v; renderMaker(false); });
+$('#mkShirt').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; draft.shirt = b.dataset.shirt; sound.click(); renderMaker(false); });
+$('#mkShorts').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; draft.shorts = b.dataset.shorts; sound.click(); renderMaker(false); });
+$('#mkPow').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; draft.rating = +b.dataset.p; sound.click(); renderMaker(false); });
+$('#mkStyle').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; draft.style = b.dataset.st; sound.click(); renderMaker(false); });
+$('#mkForm').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; draft.formation = b.dataset.f; sound.click(); renderMaker(true); });
+$('#mkPlayers').addEventListener('input', e => { const i = e.target.dataset.i; if (i != null) draft.names[+i] = e.target.value; });
+$('#mkRandom').addEventListener('click', () => { sound.click(); draft.names = MT.randomNames(); renderMaker(true); });
+$('#mkBack').addEventListener('click', () => { sound.click(); show(makerBack); });
+$('#mkSave').addEventListener('click', () => {
+  const d = draft;
+  d.name = MT.clean(d.name, 12) || 'マイチーム';
+  d.short = MT.clean(d.short, 3).toUpperCase() || 'ORG';
+  // 空欄や同じ名前は、おまかせの名前で埋める
+  const used = new Set(), spare = MT.randomNames(40);
+  d.names = d.names.map(n => {
+    let v = MT.clean(n, 6);
+    if (!v || used.has(v)) { do { v = spare.shift(); } while (used.has(v)); }
+    used.add(v); return v;
+  });
+  myDraft = d; MT.saveMyTeam(d); MT.applyMyTeam(d);
+  prefs.my = MT.MY_ID; prefs.form = null;
+  if (prefs.cpu === prefs.my) prefs.cpu = 'chk';
+  savePrefs(); sound.click();
+  if (makerBack === '#practice') renderPractice(); else renderSetup();
+  show(makerBack);
+});
+
 // ---------- リーグ戦 ----------
 const FORM_MARK = { w: '<i class="fw">勝</i>', d: '<i class="fd">分</i>', l: '<i class="fl">敗</i>' };
 function lgRow(m, label = true) {
@@ -1192,7 +1252,8 @@ function saveRecord(k, v) {
   if (v > (prefs.rec[k] || 0)) { prefs.rec[k] = v; savePrefs(); }
 }
 function renderPractice() {
-  $('#prTeams').innerHTML = TEAMS.map(t => `<button class="team${prefs.my === t.id ? ' sel' : ''}" data-id="${t.id}">${teamIcon(t)}<span class="n">${t.short}</span></button>`).join('');
+  $('#prTeams').innerHTML = TEAMS.map(t => `<button class="team${prefs.my === t.id ? ' sel' : ''}" data-id="${t.id}">${teamIcon(t)}<span class="n">${esc(t.short)}</span></button>`).join('');
+  $('#prTeams').classList.toggle('wide', TEAMS.length > 8);
   $('#prDiff').innerHTML = Object.entries(DIFFICULTY).map(([k, v]) => `<button data-d="${k}" class="${k === prefs.diff ? 'sel' : ''}">${v.label}</button>`).join('');
   renderEnvSegs('#prWx', '#prTime');
   const r = prefs.rec || {};
